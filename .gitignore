@@ -1,0 +1,23 @@
+# Next.js / Node
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# C++ Build Artifacts
+backend/bin/
+backend/build/
+*.o
+*.a
+*.so
+*.dylib
+*.out
+
+# IDE and OS
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
