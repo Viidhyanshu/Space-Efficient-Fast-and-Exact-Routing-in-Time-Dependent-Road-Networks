@@ -43,9 +43,9 @@ export default function TravelModeBar({
   const isDark = theme === "dark";
 
   return (
-    <div className="px-4 pt-3 pb-2">
-      <div className="relative flex items-center justify-center">
-        <div className="flex items-center justify-center gap-2">
+    <div className="pt-5 pb-2 pl-4 pr-7">
+      <div className="relative flex items-center justify-center pr-8">
+        <div className="flex items-center justify-center gap-1.5">
           {MODES.map((m) => {
             const active = mode === m.id;
             return (
