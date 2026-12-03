@@ -75,6 +75,13 @@ export default function Home() {
     mapInstance?.easeTo({ bearing: 0, pitch: 0, duration: 400 });
   }, [mapInstance]);
 
+  const handleRotate = useCallback(
+    (nextBearing: number) => {
+      mapInstance?.setBearing(nextBearing);
+    },
+    [mapInstance]
+  );
+
   const handleOpenDirections = useCallback(() => {
     if (searchedLocation && !destination) {
       setDestination(searchedLocation);
@@ -128,6 +135,7 @@ export default function Home() {
       <CompassButton
         theme={theme}
         bearing={bearing}
+        onRotate={handleRotate}
         onResetNorth={handleResetNorth}
       />
 
