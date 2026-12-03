@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import {
+  Map as MapLibreMap,
+  NavigationControl,
+  setWorkerUrl,
+  type GeoJSONSource,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
 import MapLegend from "./MapLegend";
 
@@ -19,6 +24,7 @@ export interface RoutingMapProps {
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
+const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
@@ -32,114 +38,223 @@ export default function RoutingMap({
   onSelectNode,
 }: RoutingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const loadedRef = useRef<boolean>(false);
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
 
-  useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+  const dataRef = useRef({ nodes, arcs, sourceNode, targetNode, activePath, userLocation });
+  dataRef.current = { nodes, arcs, sourceNode, targetNode, activePath, userLocation };
 
-    const map = L.map(containerRef.current, {
-      center: [center.lat, center.lon],
-      zoom,
-      zoomControl: true,
-    });
+  const syncLayers = () => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
 
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-      className: "map-tiles-dark",
-    }).addTo(map);
-
-    layerGroupRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      layerGroupRef.current = null;
-    };
-  }, [center.lat, center.lon, zoom]);
-
-  useEffect(() => {
-    const group = layerGroupRef.current;
-    if (!group) return;
-
-    group.clearLayers();
+    const { nodes: curNodes, arcs: curArcs, sourceNode: s, targetNode: t, activePath: path, userLocation: gps } =
+      dataRef.current;
 
     const nodeById = new Map<number, RoadNode>();
-    for (const node of nodes) {
-      nodeById.set(node.id, node);
-    }
+    for (const n of curNodes) nodeById.set(n.id, n);
 
-    // Road network arcs
-    for (const arc of arcs) {
+    const arcFeatures: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+    for (const arc of curArcs) {
       if (arc.from > arc.to) continue;
       const u = nodeById.get(arc.from);
       const v = nodeById.get(arc.to);
       if (!u || !v) continue;
-
-      L.polyline(
-        [
-          [u.lat, u.lon],
-          [v.lat, v.lon],
-        ],
-        {
-          color: "#64748b",
-          weight: 2.5,
-          opacity: 0.5,
-        }
-      ).addTo(group);
+      arcFeatures.push({
+        type: "Feature",
+        properties: { id: arc.id },
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [u.lon, u.lat],
+            [v.lon, v.lat],
+          ],
+        },
+      });
     }
 
-    // Active shortest path
-    if (activePath.length >= 2) {
-      const latlngs: [number, number][] = [];
-      for (const id of activePath) {
-        const n = nodeById.get(id);
-        if (n) latlngs.push([n.lat, n.lon]);
-      }
-      if (latlngs.length >= 2) {
-        L.polyline(latlngs, {
-          color: "#38bdf8",
-          weight: 5,
-          opacity: 0.95,
-        }).addTo(group);
-      }
+    const pathCoords: [number, number][] = [];
+    for (const id of path) {
+      const n = nodeById.get(id);
+      if (n) pathCoords.push([n.lon, n.lat]);
     }
 
-    // User GPS location
-    if (userLocation) {
-      L.circleMarker([userLocation.lat, userLocation.lon], {
-        radius: 8,
-        color: "#ffffff",
-        weight: 2.5,
-        fillColor: "#3b82f6",
-        fillOpacity: 1,
-      })
-        .bindTooltip("Your Location", { direction: "top" })
-        .addTo(group);
-    }
+    const nodeFeatures: GeoJSON.Feature<GeoJSON.Point>[] = curNodes.map((n) => ({
+      type: "Feature",
+      properties: {
+        id: n.id,
+        label: n.label ?? `Node ${n.id}`,
+        role: n.id === s ? "source" : n.id === t ? "target" : "node",
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [n.lon, n.lat],
+      },
+    }));
 
-    // Graph nodes
-    for (const node of nodes) {
-      const isSource = node.id === sourceNode;
-      const isTarget = node.id === targetNode;
+    const gpsFeatures: GeoJSON.Feature<GeoJSON.Point>[] = gps
+      ? [
+          {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "Point", coordinates: [gps.lon, gps.lat] },
+          },
+        ]
+      : [];
 
-      const marker = L.circleMarker([node.lat, node.lon], {
-        radius: isSource || isTarget ? 9 : 5,
-        color: isSource || isTarget ? "#ffffff" : "#0f172a",
-        weight: isSource || isTarget ? 2.5 : 1.5,
-        fillColor: isSource ? "#10b981" : isTarget ? "#f43f5e" : "#94a3b8",
-        fillOpacity: 0.95,
+    (map.getSource("network-arcs") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: arcFeatures,
+    });
+
+    (map.getSource("active-path") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features:
+        pathCoords.length >= 2
+          ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pathCoords } }]
+          : [],
+    });
+
+    (map.getSource("network-nodes") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: nodeFeatures,
+    });
+
+    (map.getSource("user-location") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: gpsFeatures,
+    });
+  };
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    setWorkerUrl("/maplibre-gl-worker.mjs");
+
+    const map = new MapLibreMap({
+      container: containerRef.current,
+      style: OPENFREEMAP_DARK_STYLE,
+      center: [center.lon, center.lat],
+      zoom,
+      attributionControl: {},
+    });
+
+    map.addControl(new NavigationControl(), "top-left");
+
+    map.on("load", () => {
+      loadedRef.current = true;
+
+      map.addSource("network-arcs", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      map.addLayer({
+        id: "network-arcs-layer",
+        type: "line",
+        source: "network-arcs",
+        paint: {
+          "line-color": "#64748b",
+          "line-width": 2.5,
+          "line-opacity": 0.55,
+        },
       });
 
-      marker.bindTooltip(node.label ?? `Node ${node.id}`, { direction: "top" });
-      if (onSelectNode) {
-        marker.on("click", () => onSelectNode(node.id));
-      }
-      marker.addTo(group);
-    }
-  }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation, onSelectNode]);
+      map.addSource("active-path", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      map.addLayer({
+        id: "active-path-layer",
+        type: "line",
+        source: "active-path",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#38bdf8",
+          "line-width": 5,
+          "line-opacity": 0.95,
+        },
+      });
+
+      map.addSource("network-nodes", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      map.addLayer({
+        id: "network-nodes-layer",
+        type: "circle",
+        source: "network-nodes",
+        paint: {
+          "circle-radius": [
+            "match",
+            ["get", "role"],
+            "source",
+            8,
+            "target",
+            8,
+            5,
+          ],
+          "circle-color": [
+            "match",
+            ["get", "role"],
+            "source",
+            "#10b981",
+            "target",
+            "#f43f5e",
+            "#94a3b8",
+          ],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+
+      map.addSource("user-location", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      map.addLayer({
+        id: "user-location-layer",
+        type: "circle",
+        source: "user-location",
+        paint: {
+          "circle-radius": 8,
+          "circle-color": "#3b82f6",
+          "circle-stroke-width": 2.5,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+
+      map.on("click", "network-nodes-layer", (e) => {
+        const feature = e.features?.[0];
+        const id = feature?.properties?.id;
+        if (typeof id === "number" && onSelectNodeRef.current) {
+          onSelectNodeRef.current(id);
+        }
+      });
+
+      map.on("mouseenter", "network-nodes-layer", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "network-nodes-layer", () => {
+        map.getCanvas().style.cursor = "";
+      });
+
+      syncLayers();
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      loadedRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+  }, [center.lat, center.lon, zoom]);
+
+  useEffect(() => {
+    syncLayers();
+  }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation]);
 
   return (
     <div className="relative w-full h-full min-h-[500px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
