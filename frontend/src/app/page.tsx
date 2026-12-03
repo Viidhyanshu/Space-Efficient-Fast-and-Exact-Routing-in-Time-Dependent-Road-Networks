@@ -73,6 +73,7 @@ export default function Home() {
           onChangeActiveField={setActiveField}
           onChangeOrigin={setOrigin}
           onChangeDestination={setDestination}
+          onLocationFound={setUserLocation}
           onSwap={handleSwap}
           onClose={() => setDirectionsOpen(false)}
         />

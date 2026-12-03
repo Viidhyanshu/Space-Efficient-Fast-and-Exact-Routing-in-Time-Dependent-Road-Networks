@@ -3,38 +3,11 @@
 import { useState } from "react";
 import type { LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
+import { getCurrentLocation } from "@/lib/geolocation";
 
 export interface GpsButtonProps {
   theme: MapTheme;
   onLocationFound: (coords: LatLon) => void;
-}
-
-async function fetchIpLocation(): Promise<LatLon | null> {
-  try {
-    const res = await fetch("https://ipapi.co/json/");
-    if (res.ok) {
-      const data = await res.json();
-      if (typeof data.latitude === "number" && typeof data.longitude === "number") {
-        return { lat: data.latitude, lon: data.longitude };
-      }
-    }
-  } catch {
-    // Try secondary fallback
-  }
-
-  try {
-    const res = await fetch("https://ipwho.is/");
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && typeof data.latitude === "number" && typeof data.longitude === "number") {
-        return { lat: data.latitude, lon: data.longitude };
-      }
-    }
-  } catch {
-    // Both IP fallbacks failed
-  }
-
-  return null;
 }
 
 export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
@@ -47,39 +20,21 @@ export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
     setTimeout(() => setNotice(null), 3500);
   };
 
-  const fallbackToIp = async () => {
-    const coords = await fetchIpLocation();
-    setLocating(false);
-    if (coords) {
-      onLocationFound(coords);
-      showNotice("Approximate IP location used (GPS blocked)");
-    } else {
-      showNotice("Location unavailable — allow Location in browser settings");
-    }
-  };
-
-  const handleLocate = () => {
+  const handleLocate = async () => {
     setLocating(true);
     setNotice(null);
 
-    if (!navigator.geolocation) {
-      void fallbackToIp();
-      return;
-    }
+    const result = await getCurrentLocation();
+    setLocating(false);
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false);
-        onLocationFound({
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
-        });
-      },
-      () => {
-        void fallbackToIp();
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
-    );
+    if (result) {
+      onLocationFound(result.coords);
+      if (result.approximate) {
+        showNotice("Approximate IP location used (GPS blocked)");
+      }
+    } else {
+      showNotice("Location unavailable — allow Location in browser settings");
+    }
   };
 
   return (

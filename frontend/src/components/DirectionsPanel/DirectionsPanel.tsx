@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
+import { getCurrentLocation } from "@/lib/geolocation";
 import TravelModeBar, { type TravelMode } from "./TravelModeBar";
 
 export type LocationPoint = LatLon & { label?: string };
@@ -15,6 +16,7 @@ export interface DirectionsPanelProps {
   onChangeActiveField: (field: "origin" | "destination") => void;
   onChangeOrigin: (point: LocationPoint | null) => void;
   onChangeDestination: (point: LocationPoint | null) => void;
+  onLocationFound?: (coords: LatLon) => void;
   onSwap: () => void;
   onClose: () => void;
 }
@@ -49,6 +51,7 @@ export default function DirectionsPanel({
   onChangeActiveField,
   onChangeOrigin,
   onChangeDestination,
+  onLocationFound,
   onSwap,
   onClose,
 }: DirectionsPanelProps) {
@@ -56,6 +59,7 @@ export default function DirectionsPanel({
   const [originText, setOriginText] = useState(origin?.label ?? "");
   const [destText, setDestText] = useState(destination?.label ?? "");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [locating, setLocating] = useState(false);
   const isDark = theme === "dark";
 
   // Sync input display when map click or swap updates coordinates
@@ -138,6 +142,30 @@ export default function DirectionsPanel({
     } else {
       onChangeDestination(point);
       setDestText(s.name);
+    }
+    setSuggestions([]);
+  };
+
+  const handleUseYourLocation = async () => {
+    setLocating(true);
+    const result = await getCurrentLocation();
+    setLocating(false);
+    if (!result) return;
+
+    onLocationFound?.(result.coords);
+    const point: LocationPoint = {
+      lat: result.coords.lat,
+      lon: result.coords.lon,
+      label: "Your location",
+    };
+
+    if (activeField === "origin") {
+      onChangeOrigin(point);
+      setOriginText("Your location");
+      onChangeActiveField("destination");
+    } else {
+      onChangeDestination(point);
+      setDestText("Your location");
     }
     setSuggestions([]);
   };
@@ -246,6 +274,43 @@ export default function DirectionsPanel({
           >
             <path d="M7 16V4M7 4 3 8M7 4l4 4M17 8v12m0 0 4-4m-4 4-4-4" />
           </svg>
+        </button>
+      </div>
+
+      {/* Your location row under destination */}
+      <div
+        className={`border-t ${
+          isDark ? "border-slate-800" : "border-slate-200"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={handleUseYourLocation}
+          disabled={locating}
+          className={`w-full px-4 py-3 flex items-center gap-3.5 text-sm font-medium transition cursor-pointer disabled:opacity-60 ${
+            isDark ? "hover:bg-slate-900 text-slate-100" : "hover:bg-slate-50 text-slate-900"
+          }`}
+        >
+          <span
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+              isDark ? "bg-sky-500/20 text-sky-300" : "bg-sky-100 text-teal-800"
+            }`}
+          >
+            <svg
+              className={`w-5 h-5 ${locating ? "animate-pulse" : ""}`}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="2.5" fill="currentColor" />
+              <circle cx="12" cy="12" r="6.5" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </svg>
+          </span>
+          <span>{locating ? "Locating..." : "Your location"}</span>
         </button>
       </div>
 
