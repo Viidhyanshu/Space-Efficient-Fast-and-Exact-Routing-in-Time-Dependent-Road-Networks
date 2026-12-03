@@ -241,10 +241,16 @@ export default function DirectionsPanel({
             />
           </div>
 
-          <div className="h-2.5 flex flex-col items-center justify-center gap-[3px]">
-            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
-            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
-            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
+          <div className="h-3.5 flex items-center justify-center shrink-0">
+            <svg
+              className={`w-3 h-3.5 ${isDark ? "text-slate-300" : "text-slate-800"}`}
+              viewBox="0 0 12 16"
+              fill="currentColor"
+            >
+              <circle cx="6" cy="3" r="1.5" />
+              <circle cx="6" cy="8" r="1.5" />
+              <circle cx="6" cy="13" r="1.5" />
+            </svg>
           </div>
 
           <div className="h-10 flex items-center justify-center">
