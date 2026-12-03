@@ -230,7 +230,7 @@ export default function RoutingMap({
     if (!containerRef.current || mapRef.current) return;
 
     setWorkerUrl("/maplibre-gl-worker.mjs");
-    setWorkerCount(2);
+    setWorkerCount(1);
 
     const map = new MapLibreMap({
       container: containerRef.current,
@@ -271,7 +271,9 @@ export default function RoutingMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [center.lat, center.lon, zoom, ensureSourcesAndLayers]);
+    // Initialize MapLibre once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Switch map style cleanly when theme toggles
   useEffect(() => {
