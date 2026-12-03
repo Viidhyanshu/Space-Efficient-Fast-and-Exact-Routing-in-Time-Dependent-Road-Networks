@@ -55,7 +55,7 @@ export default function DirectionsPanel({
   onSwap,
   onClose,
 }: DirectionsPanelProps) {
-  const [travelMode, setTravelMode] = useState<TravelMode>("car");
+  const [travelMode, setTravelMode] = useState<TravelMode>("all");
   const [originText, setOriginText] = useState(origin?.label ?? "");
   const [destText, setDestText] = useState(destination?.label ?? "");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
