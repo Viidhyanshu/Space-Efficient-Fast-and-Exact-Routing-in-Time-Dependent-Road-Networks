@@ -293,6 +293,16 @@ export default function RoutingMap({
     syncLayers();
   }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation, syncLayers]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !userLocation) return;
+    map.flyTo({
+      center: [userLocation.lon, userLocation.lat],
+      zoom: 14,
+      duration: 800,
+    });
+  }, [userLocation]);
+
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" />
