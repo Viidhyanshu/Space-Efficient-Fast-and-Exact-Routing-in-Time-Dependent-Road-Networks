@@ -9,19 +9,63 @@ export interface GpsButtonProps {
   onLocationFound: (coords: LatLon) => void;
 }
 
+async function fetchIpLocation(): Promise<LatLon | null> {
+  try {
+    const res = await fetch("https://ipapi.co/json/");
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof data.latitude === "number" && typeof data.longitude === "number") {
+        return { lat: data.latitude, lon: data.longitude };
+      }
+    }
+  } catch {
+    // Try secondary fallback
+  }
+
+  try {
+    const res = await fetch("https://ipwho.is/");
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && typeof data.latitude === "number" && typeof data.longitude === "number") {
+        return { lat: data.latitude, lon: data.longitude };
+      }
+    }
+  } catch {
+    // Both IP fallbacks failed
+  }
+
+  return null;
+}
+
 export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
   const [locating, setLocating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const isDark = theme === "dark";
 
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 3500);
+  };
+
+  const fallbackToIp = async () => {
+    const coords = await fetchIpLocation();
+    setLocating(false);
+    if (coords) {
+      onLocationFound(coords);
+      showNotice("Approximate IP location used (GPS blocked)");
+    } else {
+      showNotice("Location unavailable — allow Location in browser settings");
+    }
+  };
+
   const handleLocate = () => {
+    setLocating(true);
+    setNotice(null);
+
     if (!navigator.geolocation) {
-      setError("Geolocation not supported");
+      void fallbackToIp();
       return;
     }
-
-    setLocating(true);
-    setError(null);
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -31,11 +75,10 @@ export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
           lon: pos.coords.longitude,
         });
       },
-      (err) => {
-        setLocating(false);
-        setError(err.message || "Location unavailable");
+      () => {
+        void fallbackToIp();
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
     );
   };
 
@@ -69,15 +112,15 @@ export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
         <span>{locating ? "Locating..." : "My Location"}</span>
       </button>
 
-      {error && (
+      {notice && (
         <div
           className={`absolute top-full right-0 mt-2 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs shadow-lg border backdrop-blur-md ${
             isDark
-              ? "bg-rose-950/90 text-rose-200 border-rose-800"
-              : "bg-rose-50/95 text-rose-700 border-rose-200"
+              ? "bg-slate-900/95 text-slate-200 border-slate-700"
+              : "bg-white/95 text-slate-700 border-slate-200"
           }`}
         >
-          {error}
+          {notice}
         </div>
       )}
     </div>
