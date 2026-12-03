@@ -90,31 +90,30 @@ export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
         disabled={locating}
         aria-label="Fetch current GPS location"
         title="Center on my current location"
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer disabled:opacity-60 ${
+        className={`w-9 h-9 flex items-center justify-center rounded-xl shadow-md border backdrop-blur-md transition cursor-pointer disabled:opacity-60 ${
           isDark
-            ? "text-slate-100 hover:bg-slate-800/90"
-            : "text-slate-800 hover:bg-slate-100"
+            ? "bg-slate-900/90 border-slate-700 text-slate-100 hover:bg-slate-800"
+            : "bg-white/95 border-slate-200 text-slate-800 hover:bg-slate-100"
         }`}
       >
         <svg
-          className={`w-4 h-4 ${locating ? "animate-pulse text-sky-400" : "text-sky-500"}`}
+          className={`w-4 h-4 ${locating ? "animate-pulse text-sky-500" : ""}`}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         >
-          <circle cx="12" cy="12" r="3" />
+          <circle cx="12" cy="12" r="3" fill="currentColor" />
+          <circle cx="12" cy="12" r="7" />
           <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-          <circle cx="12" cy="12" r="7" strokeOpacity="0.4" />
         </svg>
-        <span>{locating ? "Locating..." : "My Location"}</span>
       </button>
 
       {notice && (
         <div
-          className={`absolute top-full right-0 mt-2 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs shadow-lg border backdrop-blur-md ${
+          className={`absolute right-full top-1/2 -translate-y-1/2 mr-2 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs shadow-lg border backdrop-blur-md ${
             isDark
               ? "bg-slate-900/95 text-slate-200 border-slate-700"
               : "bg-white/95 text-slate-700 border-slate-200"

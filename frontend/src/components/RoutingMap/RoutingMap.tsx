@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   Map as MapLibreMap,
-  NavigationControl,
+  ScaleControl,
   setWorkerCount,
   setWorkerUrl,
   type GeoJSONSource,
@@ -22,18 +22,19 @@ export interface RoutingMapProps {
   activePath?: number[];
   userLocation?: LatLon | null;
   onSelectNode?: (nodeId: number) => void;
+  onMapReady?: (map: MapLibreMap) => void;
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
 const STYLE_URLS = {
   dark: "https://tiles.openfreemap.org/styles/dark",
-  light: "https://tiles.openfreemap.org/styles/positron",
+  light: "https://tiles.openfreemap.org/styles/bright",
 } as const;
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
   zoom = 13,
-  theme = "dark",
+  theme = "light",
   nodes = [],
   arcs = [],
   sourceNode = null,
@@ -41,6 +42,7 @@ export default function RoutingMap({
   activePath = [],
   userLocation = null,
   onSelectNode,
+  onMapReady,
 }: RoutingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -48,6 +50,8 @@ export default function RoutingMap({
   const currentThemeRef = useRef<"dark" | "light">(theme);
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
+  const onMapReadyRef = useRef(onMapReady);
+  onMapReadyRef.current = onMapReady;
 
   const dataRef = useRef({ nodes, arcs, sourceNode, targetNode, activePath, userLocation });
   dataRef.current = { nodes, arcs, sourceNode, targetNode, activePath, userLocation };
@@ -242,7 +246,8 @@ export default function RoutingMap({
       attributionControl: {},
     });
 
-    map.addControl(new NavigationControl(), "top-left");
+    map.addControl(new ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-right");
+    onMapReadyRef.current?.(map);
 
     map.on("load", () => {
       loadedRef.current = true;
