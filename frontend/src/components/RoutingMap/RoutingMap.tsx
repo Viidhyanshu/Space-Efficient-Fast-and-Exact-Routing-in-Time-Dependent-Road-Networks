@@ -23,6 +23,7 @@ export interface RoutingMapProps {
   userLocation?: LatLon | null;
   onSelectNode?: (nodeId: number) => void;
   onMapReady?: (map: MapLibreMap) => void;
+  onBearingChange?: (bearing: number) => void;
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
@@ -40,6 +41,7 @@ export default function RoutingMap({
   userLocation = null,
   onSelectNode,
   onMapReady,
+  onBearingChange,
 }: RoutingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -48,6 +50,8 @@ export default function RoutingMap({
   onSelectNodeRef.current = onSelectNode;
   const onMapReadyRef = useRef(onMapReady);
   onMapReadyRef.current = onMapReady;
+  const onBearingChangeRef = useRef(onBearingChange);
+  onBearingChangeRef.current = onBearingChange;
 
   const dataRef = useRef({ nodes, arcs, sourceNode, targetNode, activePath, userLocation });
   dataRef.current = { nodes, arcs, sourceNode, targetNode, activePath, userLocation };
@@ -243,6 +247,9 @@ export default function RoutingMap({
     });
 
     map.addControl(new ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-right");
+    map.on("rotate", () => {
+      onBearingChangeRef.current?.(map.getBearing());
+    });
     onMapReadyRef.current?.(map);
 
     map.on("load", () => {

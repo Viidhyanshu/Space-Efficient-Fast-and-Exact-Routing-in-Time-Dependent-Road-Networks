@@ -6,12 +6,14 @@ import { RoutingMap } from "@/components/RoutingMap";
 import { ThemeToggle, type MapTheme } from "@/components/ThemeToggle";
 import { GpsButton } from "@/components/GpsButton";
 import { ZoomControls } from "@/components/ZoomControls";
+import { CompassButton } from "@/components/CompassButton";
 import type { LatLon } from "@/types/routing";
 
 export default function Home() {
   const [theme, setTheme] = useState<MapTheme>("light");
   const [userLocation, setUserLocation] = useState<LatLon | null>(null);
   const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null);
+  const [bearing, setBearing] = useState<number>(0);
 
   const handleZoomIn = useCallback(() => {
     mapInstance?.zoomIn({ duration: 250 });
@@ -21,8 +23,19 @@ export default function Home() {
     mapInstance?.zoomOut({ duration: 250 });
   }, [mapInstance]);
 
+  const handleResetNorth = useCallback(() => {
+    mapInstance?.easeTo({ bearing: 0, pitch: 0, duration: 400 });
+  }, [mapInstance]);
+
   return (
     <main className="relative w-screen h-screen overflow-hidden">
+      {/* Top-right Compass button */}
+      <CompassButton
+        theme={theme}
+        bearing={bearing}
+        onResetNorth={handleResetNorth}
+      />
+
       {/* Bottom-right control stack: Theme -> GPS -> Zoom (above ScaleControl) */}
       <div className="fixed bottom-16 right-3 z-20 flex flex-col items-center gap-2">
         <ThemeToggle
@@ -41,6 +54,7 @@ export default function Home() {
         theme={theme}
         userLocation={userLocation}
         onMapReady={setMapInstance}
+        onBearingChange={setBearing}
       />
     </main>
   );
