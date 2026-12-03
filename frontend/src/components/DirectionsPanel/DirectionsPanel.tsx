@@ -187,21 +187,27 @@ export default function DirectionsPanel({
 
       {/* Origin & Destination Inputs */}
       <div className="px-4 py-4 flex items-center gap-3">
-        {/* Left route dots indicator */}
-        <div className="flex flex-col items-center gap-1 py-2 shrink-0">
-          <span
-            className={`w-3.5 h-3.5 rounded-full border-2 ${
-              isDark ? "border-slate-300" : "border-slate-700"
-            }`}
-          />
-          <span className="flex flex-col gap-1 my-1">
-            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
-            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
-            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
-          </span>
-          <svg className="w-4 h-4 text-rose-500" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
-          </svg>
+        {/* Left route-dots indicator aligned to the two h-10 inputs */}
+        <div className="flex flex-col items-center shrink-0 w-5">
+          <div className="h-10 flex items-center justify-center">
+            <span
+              className={`w-3 h-3 rounded-full border-2 ${
+                isDark ? "border-slate-300" : "border-slate-700"
+              }`}
+            />
+          </div>
+
+          <div className="h-2.5 flex flex-col items-center justify-center gap-[3px]">
+            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+          </div>
+
+          <div className="h-10 flex items-center justify-center">
+            <svg className="w-[18px] h-[18px] text-[#ea4335]" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+            </svg>
+          </div>
         </div>
 
         {/* Inputs */}
