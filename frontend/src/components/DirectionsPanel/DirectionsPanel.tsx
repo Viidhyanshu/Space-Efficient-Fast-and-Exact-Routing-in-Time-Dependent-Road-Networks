@@ -5,6 +5,7 @@ import type { LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
 import { getCurrentLocation } from "@/lib/geolocation";
 import TravelModeBar, { type TravelMode } from "./TravelModeBar";
+import TrafficDelaysCard from "./TrafficDelaysCard";
 
 export type LocationPoint = LatLon & { label?: string };
 
@@ -60,6 +61,7 @@ export default function DirectionsPanel({
   const [destText, setDestText] = useState(destination?.label ?? "");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [locating, setLocating] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const isDark = theme === "dark";
 
   // Sync input display when map click or swap updates coordinates
@@ -90,7 +92,6 @@ export default function DirectionsPanel({
       return;
     }
 
-    // Skip fetching if text already matches selected point label
     const currentLabel =
       activeField === "origin" ? origin?.label : destination?.label;
     if (currentLabel && trimmed === currentLabel) {
@@ -170,14 +171,58 @@ export default function DirectionsPanel({
     setSuggestions([]);
   };
 
+  const handleQuickSearch = () => {
+    if (suggestions.length > 0) {
+      handlePickSuggestion(suggestions[0]);
+    }
+  };
+
+  const inputBaseClass = (focused: boolean) =>
+    `w-full h-10 pl-3 ${focused ? "pr-9" : "pr-3"} rounded-lg text-[14px] focus:outline-none transition ${
+      focused
+        ? isDark
+          ? "border-2 border-teal-400 bg-slate-900 text-white placeholder:text-slate-400"
+          : "border-2 border-[#0f766e] bg-white text-slate-900 placeholder:text-slate-600"
+        : isDark
+        ? "border border-slate-600 bg-slate-900 text-slate-100 placeholder:text-slate-400"
+        : "border border-slate-400 bg-white text-slate-900 placeholder:text-slate-600"
+    }`;
+
   return (
     <aside
-      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[440px] shadow-2xl border-r flex flex-col transition ${
+      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[420px] shadow-2xl border-r flex flex-col transition-transform duration-250 ${
+        collapsed ? "-translate-x-full" : "translate-x-0"
+      } ${
         isDark
           ? "bg-slate-950 border-slate-800 text-slate-100"
           : "bg-white border-slate-200 text-slate-900"
       }`}
     >
+      {/* Right-edge collapse/expand tab handle (like Google Maps) */}
+      <button
+        type="button"
+        onClick={() => setCollapsed((prev) => !prev)}
+        aria-label={collapsed ? "Expand directions panel" : "Collapse directions panel"}
+        title={collapsed ? "Expand panel" : "Collapse panel"}
+        className={`absolute top-1/2 -translate-y-1/2 left-full w-6 h-12 rounded-r-lg shadow-md border border-l-0 flex items-center justify-center transition cursor-pointer ${
+          isDark
+            ? "bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-900"
+            : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+        }`}
+      >
+        <svg
+          className={`w-4 h-4 transition-transform ${collapsed ? "rotate-180" : ""}`}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+      </button>
+
       <TravelModeBar
         theme={theme}
         mode={travelMode}
@@ -186,69 +231,95 @@ export default function DirectionsPanel({
       />
 
       {/* Origin & Destination Inputs */}
-      <div className="px-4 py-4 flex items-center gap-3">
-        {/* Left route-dots indicator aligned to the two h-11 inputs */}
-        <div className="flex flex-col items-center shrink-0 w-6">
-          <div className="h-11 flex items-center justify-center">
+      <div className="px-4 pt-3 pb-4 flex items-center gap-3">
+        {/* Left route-dots indicator aligned to the two h-10 inputs */}
+        <div className="flex flex-col items-center shrink-0 w-5">
+          <div className="h-10 flex items-center justify-center">
             <span
-              className={`w-4 h-4 rounded-full border-[2.4px] ${
-                isDark ? "border-slate-100" : "border-slate-900"
+              className={`w-3.5 h-3.5 rounded-full border-[1.8px] ${
+                isDark ? "border-slate-200" : "border-slate-900"
               }`}
             />
           </div>
 
-          <div className="h-3 flex flex-col items-center justify-center gap-[3.5px]">
-            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
-            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
-            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
+          <div className="h-2.5 flex flex-col items-center justify-center gap-[3px]">
+            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
+            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
+            <span className={`w-[2.5px] h-[2.5px] rounded-full ${isDark ? "bg-slate-400" : "bg-slate-700"}`} />
           </div>
 
-          <div className="h-11 flex items-center justify-center">
-            <svg className="w-[22px] h-[22px] text-[#d93025]" viewBox="0 0 24 24" fill="none">
+          <div className="h-10 flex items-center justify-center">
+            <svg className="w-[18px] h-[18px] text-[#d93025]" viewBox="0 0 24 24" fill="none">
               <path
                 d="M12 21.5s6.5-6.9 6.5-12a6.5 6.5 0 1 0-13 0c0 5.1 6.5 12 6.5 12Z"
                 stroke="currentColor"
-                strokeWidth="2.4"
+                strokeWidth="2"
                 strokeLinejoin="round"
               />
-              <circle cx="12" cy="9.5" r="2.6" fill="currentColor" />
+              <circle cx="12" cy="9.5" r="2.2" fill="currentColor" />
             </svg>
           </div>
         </div>
 
         {/* Inputs */}
-        <div className="flex-1 flex flex-col gap-3 min-w-0">
-          <input
-            type="text"
-            value={originText}
-            onFocus={() => onChangeActiveField("origin")}
-            onChange={(e) => {
-              setOriginText(e.target.value);
-              if (!e.target.value) onChangeOrigin(null);
-            }}
-            placeholder="Choose starting point, or click on the map"
-            className={`w-full h-11 px-3.5 rounded-lg border-[1.5px] text-[15px] font-medium focus:outline-none transition ${
-              isDark
-                ? "bg-slate-900 text-white placeholder:text-slate-400 border-slate-600 focus:border-teal-400"
-                : "bg-white text-black placeholder:text-slate-600 border-slate-400 focus:border-teal-700"
-            }`}
-          />
+        <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+          <div className="relative">
+            <input
+              type="text"
+              value={originText}
+              onFocus={() => onChangeActiveField("origin")}
+              onChange={(e) => {
+                setOriginText(e.target.value);
+                if (!e.target.value) onChangeOrigin(null);
+              }}
+              placeholder="Choose starting point, or click on the map"
+              className={inputBaseClass(activeField === "origin")}
+            />
+            {activeField === "origin" && (
+              <button
+                type="button"
+                onClick={handleQuickSearch}
+                aria-label="Search starting point"
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${
+                  isDark ? "text-teal-400" : "text-[#0f766e]"
+                }`}
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+              </button>
+            )}
+          </div>
 
-          <input
-            type="text"
-            value={destText}
-            onFocus={() => onChangeActiveField("destination")}
-            onChange={(e) => {
-              setDestText(e.target.value);
-              if (!e.target.value) onChangeDestination(null);
-            }}
-            placeholder="Choose destination..."
-            className={`w-full h-11 px-3.5 rounded-lg border-[1.5px] text-[15px] font-medium focus:outline-none transition ${
-              isDark
-                ? "bg-slate-900 text-white placeholder:text-slate-400 border-slate-600 focus:border-teal-400"
-                : "bg-white text-black placeholder:text-slate-600 border-slate-400 focus:border-teal-700"
-            }`}
-          />
+          <div className="relative">
+            <input
+              type="text"
+              value={destText}
+              onFocus={() => onChangeActiveField("destination")}
+              onChange={(e) => {
+                setDestText(e.target.value);
+                if (!e.target.value) onChangeDestination(null);
+              }}
+              placeholder="Choose destination..."
+              className={inputBaseClass(activeField === "destination")}
+            />
+            {activeField === "destination" && (
+              <button
+                type="button"
+                onClick={handleQuickSearch}
+                aria-label="Search destination"
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${
+                  isDark ? "text-teal-400" : "text-[#0f766e]"
+                }`}
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Swap button */}
@@ -264,11 +335,11 @@ export default function DirectionsPanel({
           }`}
         >
           <svg
-            className="w-6 h-6"
+            className="w-5 h-5"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.4"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -277,23 +348,25 @@ export default function DirectionsPanel({
         </button>
       </div>
 
-      {/* Your location row under destination */}
+      {/* Elevated Your location + Autocomplete Suggestions card */}
       <div
-        className={`border-t ${
-          isDark ? "border-slate-800" : "border-slate-200"
+        className={`border-y shadow-[0_4px_14px_rgba(0,0,0,0.08)] ${
+          isDark
+            ? "bg-slate-950 border-slate-800"
+            : "bg-white border-slate-200"
         }`}
       >
         <button
           type="button"
           onClick={handleUseYourLocation}
           disabled={locating}
-          className={`w-full px-4 py-3 flex items-center gap-3.5 text-sm font-medium transition cursor-pointer disabled:opacity-60 ${
+          className={`w-full px-5 py-3 flex items-center gap-3.5 text-[14px] font-medium transition cursor-pointer disabled:opacity-60 ${
             isDark ? "hover:bg-slate-900 text-slate-100" : "hover:bg-slate-50 text-slate-900"
           }`}
         >
           <span
             className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-              isDark ? "bg-sky-500/20 text-sky-300" : "bg-sky-100 text-teal-800"
+              isDark ? "bg-sky-500/20 text-sky-300" : "bg-[#d4f3f9] text-[#00576b]"
             }`}
           >
             <svg
@@ -312,60 +385,62 @@ export default function DirectionsPanel({
           </span>
           <span>{locating ? "Locating..." : "Your location"}</span>
         </button>
-      </div>
 
-      {/* Autocomplete Suggestions */}
-      {suggestions.length > 0 && (
-        <div
-          className={`border-t overflow-y-auto ${
-            isDark ? "border-slate-800" : "border-slate-200"
-          }`}
-        >
-          {suggestions.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => handlePickSuggestion(s)}
-              className={`w-full text-left px-4 py-3.5 flex items-start gap-3.5 transition cursor-pointer border-b ${
-                isDark
-                  ? "border-slate-800/80 hover:bg-slate-900"
-                  : "border-slate-100 hover:bg-slate-50"
-              }`}
-            >
-              <svg
-                className={`w-5 h-5 mt-0.5 shrink-0 ${
-                  isDark ? "text-slate-400" : "text-slate-700"
+        {suggestions.length > 0 && (
+          <div
+            className={`border-t max-h-64 overflow-y-auto ${
+              isDark ? "border-slate-800" : "border-slate-100"
+            }`}
+          >
+            {suggestions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => handlePickSuggestion(s)}
+                className={`w-full text-left px-5 py-3 flex items-start gap-3.5 transition cursor-pointer border-b last:border-b-0 ${
+                  isDark
+                    ? "border-slate-800/80 hover:bg-slate-900"
+                    : "border-slate-100 hover:bg-slate-50"
                 }`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
               >
-                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
-              <div className="min-w-0">
-                <div
-                  className={`text-sm font-semibold truncate ${
-                    isDark ? "text-white" : "text-black"
+                <svg
+                  className={`w-5 h-5 mt-0.5 shrink-0 ${
+                    isDark ? "text-slate-400" : "text-slate-700"
                   }`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
                 >
-                  {s.name}
-                </div>
-                {s.subtitle && (
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
+                <div className="min-w-0">
                   <div
-                    className={`text-xs mt-0.5 truncate ${
-                      isDark ? "text-slate-300" : "text-slate-700"
+                    className={`text-sm font-semibold truncate ${
+                      isDark ? "text-white" : "text-black"
                     }`}
                   >
-                    {s.subtitle}
+                    {s.name}
                   </div>
-                )}
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
+                  {s.subtitle && (
+                    <div
+                      className={`text-xs mt-0.5 truncate ${
+                        isDark ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      {s.subtitle}
+                    </div>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Traffic / Delays Section */}
+      <TrafficDelaysCard theme={theme} />
     </aside>
   );
 }
