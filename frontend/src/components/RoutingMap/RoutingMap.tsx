@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import {
   Map as MapLibreMap,
   NavigationControl,
+  setWorkerCount,
   setWorkerUrl,
   type GeoJSONSource,
 } from "maplibre-gl";
@@ -26,7 +27,7 @@ export interface RoutingMapProps {
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
 const STYLE_URLS = {
   dark: "https://tiles.openfreemap.org/styles/dark",
-  light: "https://tiles.openfreemap.org/styles/liberty",
+  light: "https://tiles.openfreemap.org/styles/positron",
 } as const;
 
 export default function RoutingMap({
@@ -229,12 +230,15 @@ export default function RoutingMap({
     if (!containerRef.current || mapRef.current) return;
 
     setWorkerUrl("/maplibre-gl-worker.mjs");
+    setWorkerCount(2);
 
     const map = new MapLibreMap({
       container: containerRef.current,
       style: STYLE_URLS[currentThemeRef.current],
       center: [center.lon, center.lat],
       zoom,
+      fadeDuration: 0,
+      refreshExpiredTiles: false,
       attributionControl: {},
     });
 
