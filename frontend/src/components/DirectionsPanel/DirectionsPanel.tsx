@@ -189,7 +189,7 @@ export default function DirectionsPanel({
 
   return (
     <aside
-      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[420px] shadow-2xl border-r flex flex-col transition-transform duration-250 ${
+      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[420px] rounded-r-[50px] shadow-2xl border-r flex flex-col transition-transform duration-250 ${
         collapsed ? "-translate-x-full" : "translate-x-0"
       } ${
         isDark
