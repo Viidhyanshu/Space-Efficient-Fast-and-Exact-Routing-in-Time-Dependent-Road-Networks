@@ -26,10 +26,7 @@ export interface RoutingMapProps {
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
-const STYLE_URLS = {
-  dark: "https://tiles.openfreemap.org/styles/fiord",
-  light: "https://tiles.openfreemap.org/styles/bright",
-} as const;
+const BRIGHT_STYLE_URL = "https://tiles.openfreemap.org/styles/bright";
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
@@ -47,7 +44,6 @@ export default function RoutingMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const loadedRef = useRef<boolean>(false);
-  const currentThemeRef = useRef<"dark" | "light">(theme);
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
   const onMapReadyRef = useRef(onMapReady);
@@ -238,7 +234,7 @@ export default function RoutingMap({
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: STYLE_URLS[currentThemeRef.current],
+      style: BRIGHT_STYLE_URL,
       center: [center.lon, center.lat],
       zoom,
       fadeDuration: 0,
@@ -280,20 +276,6 @@ export default function RoutingMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch map style cleanly when theme toggles
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || currentThemeRef.current === theme) return;
-
-    currentThemeRef.current = theme;
-    loadedRef.current = false;
-    map.setStyle(STYLE_URLS[theme]);
-    map.once("style.load", () => {
-      loadedRef.current = true;
-      ensureSourcesAndLayers(map);
-    });
-  }, [theme, ensureSourcesAndLayers]);
-
   useEffect(() => {
     syncLayers();
   }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation, syncLayers]);
@@ -309,7 +291,7 @@ export default function RoutingMap({
   }, [userLocation]);
 
   return (
-    <div className="relative w-full h-full">
+    <div className={`relative w-full h-full ${theme === "dark" ? "map-canvas-dark" : ""}`}>
       <div ref={containerRef} className="w-full h-full" />
     </div>
   );
