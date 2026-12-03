@@ -83,37 +83,10 @@ export default function CompassButton({
           : "bg-white/95 border-slate-200 text-slate-800 hover:bg-slate-100"
       }`}
     >
-      <svg className="w-6 h-6 pointer-events-none" viewBox="0 0 24 24" fill="none">
-        {/* Outer compass ring */}
-        <circle
-          cx="12"
-          cy="12"
-          r="9.5"
-          stroke={isDark ? "#475569" : "#cbd5e1"}
-          strokeWidth="1.5"
-        />
-        {/* Cardinal tick marks */}
-        <path
-          d="M12 2.5v1.6M12 19.9v1.6M2.5 12h1.6M19.9 12h1.6"
-          stroke={isDark ? "#64748b" : "#94a3b8"}
-          strokeWidth="1.4"
-          strokeLinecap="round"
-        />
-        {/* Rotating compass needle */}
-        <g
-          style={{
-            transform: `rotate(${-bearing}deg)`,
-            transformOrigin: "12px 12px",
-          }}
-        >
-          <polygon points="12,5 14.4,12 12,11 9.6,12" fill="#ef4444" />
-          <polygon
-            points="12,19 14.4,12 12,13 9.6,12"
-            fill={isDark ? "#94a3b8" : "#475569"}
-          />
-          <circle cx="12" cy="12" r="1.3" fill={isDark ? "#f8fafc" : "#0f172a"} />
-        </g>
-      </svg>
+      <i
+        className="fa-regular fa-compass text-[22px] pointer-events-none"
+        style={{ transform: `rotate(${-bearing}deg)` }}
+      />
     </button>
   );
 }
