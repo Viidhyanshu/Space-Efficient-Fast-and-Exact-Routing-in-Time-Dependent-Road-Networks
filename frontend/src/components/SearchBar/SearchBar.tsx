@@ -192,16 +192,7 @@ export default function SearchBar({
           title="Directions"
           className="w-8 h-8 flex items-center justify-center rounded-full hover:opacity-90 transition cursor-pointer shrink-0"
         >
-          <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M12 2.2 21.8 12 12 21.8 2.2 12 12 2.2Z"
-              fill="#0f766e"
-            />
-            <path
-              d="M9.5 14.5v-3a1 1 0 0 1 1-1h4.2l-1.8-1.8 1.1-1.1L17.6 11l-3.6 3.6-1.1-1.1 1.8-1.8h-3.7v2.8H9.5Z"
-              fill="#ffffff"
-            />
-          </svg>
+          <i className="fa-solid fa-diamond-turn-right text-[22px] text-[#0f766e]" />
         </button>
       </form>
 
