@@ -354,6 +354,15 @@ export default function RoutingMap({
 
     map.on("load", () => {
       loadedRef.current = true;
+
+      // Show POI and landmark names at lower zoom levels (like Google Maps)
+      for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
+        if (map.getLayer(poiLayer)) {
+          map.setLayerZoomRange(poiLayer, 11, 24);
+          map.setLayoutProperty(poiLayer, "icon-optional", true);
+        }
+      }
+
       ensureSourcesAndLayers(map);
 
       map.on("click", "network-nodes-layer", (e) => {
