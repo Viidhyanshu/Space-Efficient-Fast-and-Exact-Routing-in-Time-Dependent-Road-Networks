@@ -122,12 +122,20 @@ export default function SearchBar({
     >
       <form
         onSubmit={handleSubmit}
-        className={`flex items-center gap-2 h-12 pl-5 pr-3.5 rounded-full shadow-md border backdrop-blur-md transition ${
+        className={`flex items-center gap-2.5 h-12 pl-4 pr-3.5 rounded-full shadow-md border backdrop-blur-md transition ${
           isDark
             ? "bg-slate-900/90 border-slate-700 text-slate-100"
             : "bg-white/95 border-slate-200 text-slate-800"
         }`}
       >
+        {/* Left RouteWise logo */}
+        <i
+          className={`fa-solid fa-arrows-turn-to-dots text-[18px] shrink-0 ${
+            isDark ? "text-teal-400" : "text-[#0f766e]"
+          }`}
+          aria-hidden="true"
+        />
+
         {/* Search Input */}
         <input
           type="text"

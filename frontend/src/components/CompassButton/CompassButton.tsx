@@ -77,16 +77,33 @@ export default function CompassButton({
       onDoubleClick={onResetNorth}
       aria-label="Drag to rotate map, double-click to reset North"
       title="Drag to rotate in any direction • Double-click for North"
-      className={`fixed top-4 right-3 z-20 w-10 h-10 flex items-center justify-center rounded-full shadow-md border backdrop-blur-md transition cursor-grab active:cursor-grabbing select-none touch-none ${
+      className={`fixed top-4 right-3 z-20 w-12 h-12 flex items-center justify-center rounded-full shadow-md border backdrop-blur-md transition cursor-grab active:cursor-grabbing select-none touch-none ${
         isDark
           ? "bg-slate-900/90 border-slate-700 text-slate-100 hover:bg-slate-800"
           : "bg-white/95 border-slate-200 text-slate-800 hover:bg-slate-100"
       }`}
     >
-      <i
-        className="fa-regular fa-compass text-[22px] pointer-events-none"
+      <div
+        className="relative w-10 h-10 flex items-center justify-center pointer-events-none"
         style={{ transform: `rotate(${-bearing}deg)` }}
-      />
+      >
+        <span className="absolute top-0 left-1/2 -translate-x-1/2 text-[8px] font-bold leading-none text-[#ef4444]">
+          N
+        </span>
+        <span className="absolute bottom-0 left-1/2 -translate-x-1/2 text-[8px] font-bold leading-none opacity-75">
+          S
+        </span>
+        <span className="absolute left-0 top-1/2 -translate-y-1/2 text-[8px] font-bold leading-none opacity-75">
+          W
+        </span>
+        <span className="absolute right-0 top-1/2 -translate-y-1/2 text-[8px] font-bold leading-none opacity-75">
+          E
+        </span>
+        <i
+          className="fa-regular fa-compass text-[18px]"
+          style={{ transform: "rotate(-45deg)" }}
+        />
+      </div>
     </button>
   );
 }
