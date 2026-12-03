@@ -326,14 +326,16 @@ export default function DirectionsPanel({
               key={s.id}
               type="button"
               onClick={() => handlePickSuggestion(s)}
-              className={`w-full text-left px-4 py-3 flex items-start gap-3 text-xs transition cursor-pointer border-b ${
+              className={`w-full text-left px-4 py-3.5 flex items-start gap-3.5 transition cursor-pointer border-b ${
                 isDark
                   ? "border-slate-800/80 hover:bg-slate-900"
                   : "border-slate-100 hover:bg-slate-50"
               }`}
             >
               <svg
-                className="w-4 h-4 mt-0.5 shrink-0 text-slate-400"
+                className={`w-5 h-5 mt-0.5 shrink-0 ${
+                  isDark ? "text-slate-400" : "text-slate-700"
+                }`}
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -343,11 +345,17 @@ export default function DirectionsPanel({
                 <circle cx="12" cy="10" r="3" />
               </svg>
               <div className="min-w-0">
-                <div className="font-medium truncate">{s.name}</div>
+                <div
+                  className={`text-sm font-semibold truncate ${
+                    isDark ? "text-white" : "text-black"
+                  }`}
+                >
+                  {s.name}
+                </div>
                 {s.subtitle && (
                   <div
-                    className={`text-[11px] truncate ${
-                      isDark ? "text-slate-400" : "text-slate-500"
+                    className={`text-xs mt-0.5 truncate ${
+                      isDark ? "text-slate-300" : "text-slate-700"
                     }`}
                   >
                     {s.subtitle}

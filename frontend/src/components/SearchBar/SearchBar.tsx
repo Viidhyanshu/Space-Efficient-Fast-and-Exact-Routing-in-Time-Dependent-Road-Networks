@@ -219,14 +219,14 @@ export default function SearchBar({
               key={item.id}
               type="button"
               onClick={() => handleSelect(item)}
-              className={`w-full text-left px-4 py-2.5 flex items-start gap-3 text-xs transition cursor-pointer border-b last:border-b-0 ${
+              className={`w-full text-left px-4 py-3 flex items-start gap-3.5 transition cursor-pointer border-b last:border-b-0 ${
                 isDark
                   ? "border-slate-800 hover:bg-slate-800/80"
                   : "border-slate-100 hover:bg-slate-50"
               }`}
             >
               <svg
-                className="w-4 h-4 mt-0.5 shrink-0 text-rose-500"
+                className="w-5 h-5 mt-0.5 shrink-0 text-rose-500"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -236,11 +236,17 @@ export default function SearchBar({
                 <circle cx="12" cy="10" r="3" />
               </svg>
               <div className="min-w-0">
-                <div className="font-medium truncate">{item.name}</div>
+                <div
+                  className={`text-sm font-semibold truncate ${
+                    isDark ? "text-white" : "text-black"
+                  }`}
+                >
+                  {item.name}
+                </div>
                 {item.subtitle && (
                   <div
-                    className={`text-[11px] truncate ${
-                      isDark ? "text-slate-400" : "text-slate-500"
+                    className={`text-xs mt-0.5 truncate ${
+                      isDark ? "text-slate-300" : "text-slate-700"
                     }`}
                   >
                     {item.subtitle}
