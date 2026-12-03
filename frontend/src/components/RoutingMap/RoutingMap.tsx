@@ -27,7 +27,7 @@ export interface RoutingMapProps {
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
 const STYLE_URLS = {
-  dark: "https://tiles.openfreemap.org/styles/dark",
+  dark: "https://tiles.openfreemap.org/styles/fiord",
   light: "https://tiles.openfreemap.org/styles/bright",
 } as const;
 
