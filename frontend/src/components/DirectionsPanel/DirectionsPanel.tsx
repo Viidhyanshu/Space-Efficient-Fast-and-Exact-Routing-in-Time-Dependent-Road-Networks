@@ -1,0 +1,298 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { LatLon } from "@/types/routing";
+import type { MapTheme } from "@/components/ThemeToggle";
+import TravelModeBar, { type TravelMode } from "./TravelModeBar";
+
+export type LocationPoint = LatLon & { label?: string };
+
+export interface DirectionsPanelProps {
+  theme: MapTheme;
+  origin: LocationPoint | null;
+  destination: LocationPoint | null;
+  activeField: "origin" | "destination";
+  onChangeActiveField: (field: "origin" | "destination") => void;
+  onChangeOrigin: (point: LocationPoint | null) => void;
+  onChangeDestination: (point: LocationPoint | null) => void;
+  onSwap: () => void;
+  onClose: () => void;
+}
+
+interface Suggestion {
+  id: string;
+  name: string;
+  subtitle: string;
+  lat: number;
+  lon: number;
+}
+
+interface PhotonFeature {
+  properties: {
+    osm_id?: number;
+    name?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    street?: string;
+  };
+  geometry: {
+    coordinates: [number, number];
+  };
+}
+
+export default function DirectionsPanel({
+  theme,
+  origin,
+  destination,
+  activeField,
+  onChangeActiveField,
+  onChangeOrigin,
+  onChangeDestination,
+  onSwap,
+  onClose,
+}: DirectionsPanelProps) {
+  const [travelMode, setTravelMode] = useState<TravelMode>("all");
+  const [originText, setOriginText] = useState(origin?.label ?? "");
+  const [destText, setDestText] = useState(destination?.label ?? "");
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const isDark = theme === "dark";
+
+  // Sync input display when map click or swap updates coordinates
+  useEffect(() => {
+    if (origin) {
+      setOriginText(origin.label ?? `${origin.lat.toFixed(5)}, ${origin.lon.toFixed(5)}`);
+    } else {
+      setOriginText("");
+    }
+  }, [origin]);
+
+  useEffect(() => {
+    if (destination) {
+      setDestText(
+        destination.label ?? `${destination.lat.toFixed(5)}, ${destination.lon.toFixed(5)}`
+      );
+    } else {
+      setDestText("");
+    }
+  }, [destination]);
+
+  // Debounced Photon autocomplete for the active field
+  const activeQuery = activeField === "origin" ? originText : destText;
+  useEffect(() => {
+    const trimmed = activeQuery.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+
+    // Skip fetching if text already matches selected point label
+    const currentLabel =
+      activeField === "origin" ? origin?.label : destination?.label;
+    if (currentLabel && trimmed === currentLabel) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const mapped: Suggestion[] =
+          (data.features as PhotonFeature[] | undefined)?.map((f, idx) => {
+            const p = f.properties;
+            const name = p.name || p.street || p.city || trimmed;
+            const subtitle = [p.street, p.city, p.state, p.country]
+              .filter((v, i, arr) => Boolean(v) && v !== name && arr.indexOf(v) === i)
+              .join(", ");
+            return {
+              id: `${p.osm_id ?? idx}-${idx}`,
+              name,
+              subtitle,
+              lat: f.geometry.coordinates[1],
+              lon: f.geometry.coordinates[0],
+            };
+          }) ?? [];
+        setSuggestions(mapped);
+      } catch {
+        // Ignore aborted requests
+      }
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeQuery, activeField, origin?.label, destination?.label]);
+
+  const handlePickSuggestion = (s: Suggestion) => {
+    const point: LocationPoint = { lat: s.lat, lon: s.lon, label: s.name };
+    if (activeField === "origin") {
+      onChangeOrigin(point);
+      setOriginText(s.name);
+      onChangeActiveField("destination");
+    } else {
+      onChangeDestination(point);
+      setDestText(s.name);
+    }
+    setSuggestions([]);
+  };
+
+  return (
+    <aside
+      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[390px] shadow-2xl border-r flex flex-col backdrop-blur-md transition ${
+        isDark
+          ? "bg-slate-950/95 border-slate-800 text-slate-100"
+          : "bg-white/95 border-slate-200 text-slate-900"
+      }`}
+    >
+      <TravelModeBar
+        theme={theme}
+        mode={travelMode}
+        onChangeMode={setTravelMode}
+        onClose={onClose}
+      />
+
+      {/* Origin & Destination Inputs */}
+      <div className="px-4 py-4 flex items-center gap-3">
+        {/* Left route dots indicator */}
+        <div className="flex flex-col items-center gap-1 py-2 shrink-0">
+          <span
+            className={`w-3.5 h-3.5 rounded-full border-2 ${
+              isDark ? "border-slate-300" : "border-slate-700"
+            }`}
+          />
+          <span className="flex flex-col gap-1 my-1">
+            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+            <span className={`w-1 h-1 rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+          </span>
+          <svg className="w-4 h-4 text-rose-500" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+          </svg>
+        </div>
+
+        {/* Inputs */}
+        <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+          <input
+            type="text"
+            value={originText}
+            onFocus={() => onChangeActiveField("origin")}
+            onChange={(e) => {
+              setOriginText(e.target.value);
+              if (!e.target.value) onChangeOrigin(null);
+            }}
+            placeholder="Choose starting point, or click on the map"
+            className={`w-full h-10 px-3 rounded-lg border text-sm focus:outline-none transition ${
+              activeField === "origin"
+                ? "border-sky-500 ring-1 ring-sky-500/40"
+                : isDark
+                ? "border-slate-700"
+                : "border-slate-300"
+            } ${
+              isDark
+                ? "bg-slate-900 text-slate-100 placeholder:text-slate-400"
+                : "bg-white text-slate-900 placeholder:text-slate-500"
+            }`}
+          />
+
+          <input
+            type="text"
+            value={destText}
+            onFocus={() => onChangeActiveField("destination")}
+            onChange={(e) => {
+              setDestText(e.target.value);
+              if (!e.target.value) onChangeDestination(null);
+            }}
+            placeholder="Choose destination..."
+            className={`w-full h-10 px-3 rounded-lg border text-sm focus:outline-none transition ${
+              activeField === "destination"
+                ? "border-sky-500 ring-1 ring-sky-500/40"
+                : isDark
+                ? "border-slate-700"
+                : "border-slate-300"
+            } ${
+              isDark
+                ? "bg-slate-900 text-slate-100 placeholder:text-slate-400"
+                : "bg-white text-slate-900 placeholder:text-slate-500"
+            }`}
+          />
+        </div>
+
+        {/* Swap button */}
+        <button
+          type="button"
+          onClick={onSwap}
+          aria-label="Swap starting point and destination"
+          title="Reverse starting point and destination"
+          className={`p-2 rounded-full transition cursor-pointer shrink-0 ${
+            isDark
+              ? "text-slate-300 hover:bg-slate-800"
+              : "text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <svg
+            className="w-5 h-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M7 16V4M7 4 3 8M7 4l4 4M17 8v12m0 0 4-4m-4 4-4-4" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Autocomplete Suggestions */}
+      {suggestions.length > 0 && (
+        <div
+          className={`border-t overflow-y-auto ${
+            isDark ? "border-slate-800" : "border-slate-200"
+          }`}
+        >
+          {suggestions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => handlePickSuggestion(s)}
+              className={`w-full text-left px-4 py-3 flex items-start gap-3 text-xs transition cursor-pointer border-b ${
+                isDark
+                  ? "border-slate-800/80 hover:bg-slate-900"
+                  : "border-slate-100 hover:bg-slate-50"
+              }`}
+            >
+              <svg
+                className="w-4 h-4 mt-0.5 shrink-0 text-slate-400"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+              <div className="min-w-0">
+                <div className="font-medium truncate">{s.name}</div>
+                {s.subtitle && (
+                  <div
+                    className={`text-[11px] truncate ${
+                      isDark ? "text-slate-400" : "text-slate-500"
+                    }`}
+                  >
+                    {s.subtitle}
+                  </div>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </aside>
+  );
+}
