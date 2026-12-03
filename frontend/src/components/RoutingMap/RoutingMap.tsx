@@ -21,6 +21,7 @@ export interface RoutingMapProps {
   targetNode?: number | null;
   activePath?: number[];
   userLocation?: LatLon | null;
+  searchedLocation?: (LatLon & { label?: string }) | null;
   onSelectNode?: (nodeId: number) => void;
   onMapReady?: (map: MapLibreMap) => void;
   onBearingChange?: (bearing: number) => void;
@@ -39,6 +40,7 @@ export default function RoutingMap({
   targetNode = null,
   activePath = [],
   userLocation = null,
+  searchedLocation = null,
   onSelectNode,
   onMapReady,
   onBearingChange,
@@ -53,8 +55,24 @@ export default function RoutingMap({
   const onBearingChangeRef = useRef(onBearingChange);
   onBearingChangeRef.current = onBearingChange;
 
-  const dataRef = useRef({ nodes, arcs, sourceNode, targetNode, activePath, userLocation });
-  dataRef.current = { nodes, arcs, sourceNode, targetNode, activePath, userLocation };
+  const dataRef = useRef({
+    nodes,
+    arcs,
+    sourceNode,
+    targetNode,
+    activePath,
+    userLocation,
+    searchedLocation,
+  });
+  dataRef.current = {
+    nodes,
+    arcs,
+    sourceNode,
+    targetNode,
+    activePath,
+    userLocation,
+    searchedLocation,
+  };
 
   const syncLayers = useCallback(() => {
     const map = mapRef.current;
@@ -67,6 +85,7 @@ export default function RoutingMap({
       targetNode: t,
       activePath: path,
       userLocation: gps,
+      searchedLocation: searched,
     } = dataRef.current;
 
     const nodeById = new Map<number, RoadNode>();
@@ -141,6 +160,21 @@ export default function RoutingMap({
     (map.getSource("user-location") as GeoJSONSource | undefined)?.setData({
       type: "FeatureCollection",
       features: gpsFeatures,
+    });
+
+    const searchedFeatures: GeoJSON.Feature<GeoJSON.Point>[] = searched
+      ? [
+          {
+            type: "Feature",
+            properties: { label: searched.label ?? "" },
+            geometry: { type: "Point", coordinates: [searched.lon, searched.lat] },
+          },
+        ]
+      : [];
+
+    (map.getSource("searched-location") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: searchedFeatures,
     });
   }, []);
 
@@ -225,6 +259,24 @@ export default function RoutingMap({
         });
       }
 
+      if (!map.getSource("searched-location")) {
+        map.addSource("searched-location", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: "searched-location-layer",
+          type: "circle",
+          source: "searched-location",
+          paint: {
+            "circle-radius": 9,
+            "circle-color": "#f43f5e",
+            "circle-stroke-width": 2.5,
+            "circle-stroke-color": "#ffffff",
+          },
+        });
+      }
+
       syncLayers();
     },
     [syncLayers]
@@ -285,7 +337,7 @@ export default function RoutingMap({
 
   useEffect(() => {
     syncLayers();
-  }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation, syncLayers]);
+  }, [nodes, arcs, sourceNode, targetNode, activePath, userLocation, searchedLocation, syncLayers]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -296,6 +348,16 @@ export default function RoutingMap({
       duration: 800,
     });
   }, [userLocation]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !searchedLocation) return;
+    map.flyTo({
+      center: [searchedLocation.lon, searchedLocation.lat],
+      zoom: 15,
+      duration: 800,
+    });
+  }, [searchedLocation]);
 
   return (
     <div className={`relative w-full h-full ${theme === "dark" ? "map-canvas-dark" : ""}`}>

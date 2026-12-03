@@ -7,11 +7,15 @@ import { ThemeToggle, type MapTheme } from "@/components/ThemeToggle";
 import { GpsButton } from "@/components/GpsButton";
 import { ZoomControls } from "@/components/ZoomControls";
 import { CompassButton } from "@/components/CompassButton";
+import { SearchBar } from "@/components/SearchBar";
 import type { LatLon } from "@/types/routing";
 
 export default function Home() {
   const [theme, setTheme] = useState<MapTheme>("light");
   const [userLocation, setUserLocation] = useState<LatLon | null>(null);
+  const [searchedLocation, setSearchedLocation] = useState<
+    (LatLon & { label?: string }) | null
+  >(null);
   const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null);
   const [bearing, setBearing] = useState<number>(0);
 
@@ -29,6 +33,9 @@ export default function Home() {
 
   return (
     <main className="relative w-screen h-screen overflow-hidden">
+      {/* Top-left Search Bar */}
+      <SearchBar theme={theme} onSelectLocation={setSearchedLocation} />
+
       {/* Top-right Compass button */}
       <CompassButton
         theme={theme}
@@ -53,6 +60,7 @@ export default function Home() {
       <RoutingMap
         theme={theme}
         userLocation={userLocation}
+        searchedLocation={searchedLocation}
         onMapReady={setMapInstance}
         onBearingChange={setBearing}
       />
