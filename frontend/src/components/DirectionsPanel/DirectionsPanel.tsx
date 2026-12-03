@@ -254,15 +254,7 @@ export default function DirectionsPanel({
           </div>
 
           <div className="h-10 flex items-center justify-center">
-            <svg className="w-[18px] h-[18px] text-[#d93025]" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M12 21.5s6.5-6.9 6.5-12a6.5 6.5 0 1 0-13 0c0 5.1 6.5 12 6.5 12Z"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="9.5" r="2.2" fill="currentColor" />
-            </svg>
+            <i className="fa-solid fa-location-dot text-[18px] text-[#d93025]" />
           </div>
         </div>
 
