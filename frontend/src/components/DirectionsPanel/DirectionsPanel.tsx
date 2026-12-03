@@ -5,7 +5,6 @@ import type { LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
 import { getCurrentLocation } from "@/lib/geolocation";
 import TravelModeBar, { type TravelMode } from "./TravelModeBar";
-import TrafficDelaysCard from "./TrafficDelaysCard";
 
 export type LocationPoint = LatLon & { label?: string };
 
@@ -348,99 +347,100 @@ export default function DirectionsPanel({
         </button>
       </div>
 
-      {/* Elevated Your location + Autocomplete Suggestions card */}
-      <div
-        className={`border-y shadow-[0_4px_14px_rgba(0,0,0,0.08)] ${
-          isDark
-            ? "bg-slate-950 border-slate-800"
-            : "bg-white border-slate-200"
-        }`}
-      >
-        <button
-          type="button"
-          onClick={handleUseYourLocation}
-          disabled={locating}
-          className={`w-full px-5 py-3 flex items-center gap-3.5 text-[14px] font-medium transition cursor-pointer disabled:opacity-60 ${
-            isDark ? "hover:bg-slate-900 text-slate-100" : "hover:bg-slate-50 text-slate-900"
+      {/* Elevated Your location (origin only) + Autocomplete Suggestions card */}
+      {(activeField === "origin" || suggestions.length > 0) && (
+        <div
+          className={`border-y shadow-[0_4px_14px_rgba(0,0,0,0.08)] ${
+            isDark
+              ? "bg-slate-950 border-slate-800"
+              : "bg-white border-slate-200"
           }`}
         >
-          <span
-            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-              isDark ? "bg-sky-500/20 text-sky-300" : "bg-[#d4f3f9] text-[#00576b]"
-            }`}
-          >
-            <svg
-              className={`w-5 h-5 ${locating ? "animate-pulse" : ""}`}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          {activeField === "origin" && (
+            <button
+              type="button"
+              onClick={handleUseYourLocation}
+              disabled={locating}
+              className={`w-full px-5 py-3 flex items-center gap-3.5 text-[14px] font-medium transition cursor-pointer disabled:opacity-60 ${
+                isDark ? "hover:bg-slate-900 text-slate-100" : "hover:bg-slate-50 text-slate-900"
+              }`}
             >
-              <circle cx="12" cy="12" r="2.5" fill="currentColor" />
-              <circle cx="12" cy="12" r="6.5" />
-              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-            </svg>
-          </span>
-          <span>{locating ? "Locating..." : "Your location"}</span>
-        </button>
-
-        {suggestions.length > 0 && (
-          <div
-            className={`border-t max-h-64 overflow-y-auto ${
-              isDark ? "border-slate-800" : "border-slate-100"
-            }`}
-          >
-            {suggestions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => handlePickSuggestion(s)}
-                className={`w-full text-left px-5 py-3 flex items-start gap-3.5 transition cursor-pointer border-b last:border-b-0 ${
-                  isDark
-                    ? "border-slate-800/80 hover:bg-slate-900"
-                    : "border-slate-100 hover:bg-slate-50"
+              <span
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                  isDark ? "bg-sky-500/20 text-sky-300" : "bg-[#d4f3f9] text-[#00576b]"
                 }`}
               >
                 <svg
-                  className={`w-5 h-5 mt-0.5 shrink-0 ${
-                    isDark ? "text-slate-400" : "text-slate-700"
-                  }`}
+                  className={`w-5 h-5 ${locating ? "animate-pulse" : ""}`}
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-                  <circle cx="12" cy="10" r="3" />
+                  <circle cx="12" cy="12" r="2.5" fill="currentColor" />
+                  <circle cx="12" cy="12" r="6.5" />
+                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
                 </svg>
-                <div className="min-w-0">
-                  <div
-                    className={`text-sm font-semibold truncate ${
-                      isDark ? "text-white" : "text-black"
+              </span>
+              <span>{locating ? "Locating..." : "Your location"}</span>
+            </button>
+          )}
+
+          {suggestions.length > 0 && (
+            <div
+              className={`${activeField === "origin" ? "border-t" : ""} max-h-64 overflow-y-auto ${
+                isDark ? "border-slate-800" : "border-slate-100"
+              }`}
+            >
+              {suggestions.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => handlePickSuggestion(s)}
+                  className={`w-full text-left px-5 py-3 flex items-start gap-3.5 transition cursor-pointer border-b last:border-b-0 ${
+                    isDark
+                      ? "border-slate-800/80 hover:bg-slate-900"
+                      : "border-slate-100 hover:bg-slate-50"
+                  }`}
+                >
+                  <svg
+                    className={`w-5 h-5 mt-0.5 shrink-0 ${
+                      isDark ? "text-slate-400" : "text-slate-700"
                     }`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
                   >
-                    {s.name}
-                  </div>
-                  {s.subtitle && (
+                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  <div className="min-w-0">
                     <div
-                      className={`text-xs mt-0.5 truncate ${
-                        isDark ? "text-slate-300" : "text-slate-700"
+                      className={`text-sm font-semibold truncate ${
+                        isDark ? "text-white" : "text-black"
                       }`}
                     >
-                      {s.subtitle}
+                      {s.name}
                     </div>
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Traffic / Delays Section */}
-      <TrafficDelaysCard theme={theme} />
+                    {s.subtitle && (
+                      <div
+                        className={`text-xs mt-0.5 truncate ${
+                          isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
+                      >
+                        {s.subtitle}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 }
