@@ -336,11 +336,14 @@ export default function RoutingMap({
     setWorkerUrl("/maplibre-gl-worker.mjs");
     setWorkerCount(1);
 
+    const initialCenter = userLocation ?? center;
+    const initialZoom = userLocation ? 14 : zoom;
+
     const map = new MapLibreMap({
       container: containerRef.current,
       style: BRIGHT_STYLE_URL,
-      center: [center.lon, center.lat],
-      zoom,
+      center: [initialCenter.lon, initialCenter.lat],
+      zoom: initialZoom,
       fadeDuration: 0,
       refreshExpiredTiles: false,
       attributionControl: {},
@@ -355,13 +358,16 @@ export default function RoutingMap({
     map.on("load", () => {
       loadedRef.current = true;
 
-      // Show POI and landmark names at lower zoom levels (like Google Maps)
+      // Show POI, landmark, and road/street names at lower zoom levels (like Google Maps)
       for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
         if (map.getLayer(poiLayer)) {
           map.setLayerZoomRange(poiLayer, 11, 24);
           map.setLayoutProperty(poiLayer, "icon-optional", true);
         }
       }
+      if (map.getLayer("highway-name-major")) map.setLayerZoomRange("highway-name-major", 10, 24);
+      if (map.getLayer("highway-name-minor")) map.setLayerZoomRange("highway-name-minor", 12, 24);
+      if (map.getLayer("highway-name-path")) map.setLayerZoomRange("highway-name-path", 13, 24);
 
       ensureSourcesAndLayers(map);
 
