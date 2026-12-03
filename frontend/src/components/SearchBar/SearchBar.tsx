@@ -14,7 +14,6 @@ export interface SearchBarProps {
   theme: MapTheme;
   onSelectLocation: (location: LatLon & { label?: string }) => void;
   onDirectionsClick?: () => void;
-  onMenuClick?: () => void;
 }
 
 interface PhotonFeature {
@@ -35,7 +34,6 @@ export default function SearchBar({
   theme,
   onSelectLocation,
   onDirectionsClick,
-  onMenuClick,
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -124,33 +122,12 @@ export default function SearchBar({
     >
       <form
         onSubmit={handleSubmit}
-        className={`flex items-center gap-2 h-12 px-3.5 rounded-full shadow-md border backdrop-blur-md transition ${
+        className={`flex items-center gap-2 h-12 pl-5 pr-3.5 rounded-full shadow-md border backdrop-blur-md transition ${
           isDark
             ? "bg-slate-900/90 border-slate-700 text-slate-100"
             : "bg-white/95 border-slate-200 text-slate-800"
         }`}
       >
-        {/* Menu icon */}
-        <button
-          type="button"
-          onClick={onMenuClick}
-          aria-label="Menu"
-          className={`p-1.5 rounded-full transition cursor-pointer ${
-            isDark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <svg
-            className="w-5 h-5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          >
-            <path d="M4 7h16M4 12h16M4 17h16" />
-          </svg>
-        </button>
-
         {/* Search Input */}
         <input
           type="text"
