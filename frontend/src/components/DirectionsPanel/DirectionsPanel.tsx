@@ -172,10 +172,10 @@ export default function DirectionsPanel({
 
   return (
     <aside
-      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[390px] shadow-2xl border-r flex flex-col backdrop-blur-md transition ${
+      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[440px] shadow-2xl border-r flex flex-col transition ${
         isDark
-          ? "bg-slate-950/95 border-slate-800 text-slate-100"
-          : "bg-white/95 border-slate-200 text-slate-900"
+          ? "bg-slate-950 border-slate-800 text-slate-100"
+          : "bg-white border-slate-200 text-slate-900"
       }`}
     >
       <TravelModeBar
@@ -187,31 +187,37 @@ export default function DirectionsPanel({
 
       {/* Origin & Destination Inputs */}
       <div className="px-4 py-4 flex items-center gap-3">
-        {/* Left route-dots indicator aligned to the two h-10 inputs */}
-        <div className="flex flex-col items-center shrink-0 w-5">
-          <div className="h-10 flex items-center justify-center">
+        {/* Left route-dots indicator aligned to the two h-11 inputs */}
+        <div className="flex flex-col items-center shrink-0 w-6">
+          <div className="h-11 flex items-center justify-center">
             <span
-              className={`w-3 h-3 rounded-full border-2 ${
-                isDark ? "border-slate-300" : "border-slate-700"
+              className={`w-4 h-4 rounded-full border-[2.4px] ${
+                isDark ? "border-slate-100" : "border-slate-900"
               }`}
             />
           </div>
 
-          <div className="h-2.5 flex flex-col items-center justify-center gap-[3px]">
-            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
-            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
-            <span className={`w-[3px] h-[3px] rounded-full ${isDark ? "bg-slate-500" : "bg-slate-400"}`} />
+          <div className="h-3 flex flex-col items-center justify-center gap-[3.5px]">
+            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
+            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
+            <span className={`w-[3.5px] h-[3.5px] rounded-full ${isDark ? "bg-slate-300" : "bg-slate-800"}`} />
           </div>
 
-          <div className="h-10 flex items-center justify-center">
-            <svg className="w-[18px] h-[18px] text-[#ea4335]" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+          <div className="h-11 flex items-center justify-center">
+            <svg className="w-[22px] h-[22px] text-[#d93025]" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M12 21.5s6.5-6.9 6.5-12a6.5 6.5 0 1 0-13 0c0 5.1 6.5 12 6.5 12Z"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="9.5" r="2.6" fill="currentColor" />
             </svg>
           </div>
         </div>
 
         {/* Inputs */}
-        <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+        <div className="flex-1 flex flex-col gap-3 min-w-0">
           <input
             type="text"
             value={originText}
@@ -221,16 +227,10 @@ export default function DirectionsPanel({
               if (!e.target.value) onChangeOrigin(null);
             }}
             placeholder="Choose starting point, or click on the map"
-            className={`w-full h-10 px-3 rounded-lg border text-sm focus:outline-none transition ${
-              activeField === "origin"
-                ? "border-sky-500 ring-1 ring-sky-500/40"
-                : isDark
-                ? "border-slate-700"
-                : "border-slate-300"
-            } ${
+            className={`w-full h-11 px-3.5 rounded-lg border-[1.5px] text-[15px] font-medium focus:outline-none transition ${
               isDark
-                ? "bg-slate-900 text-slate-100 placeholder:text-slate-400"
-                : "bg-white text-slate-900 placeholder:text-slate-500"
+                ? "bg-slate-900 text-white placeholder:text-slate-400 border-slate-600 focus:border-teal-400"
+                : "bg-white text-black placeholder:text-slate-600 border-slate-400 focus:border-teal-700"
             }`}
           />
 
@@ -243,16 +243,10 @@ export default function DirectionsPanel({
               if (!e.target.value) onChangeDestination(null);
             }}
             placeholder="Choose destination..."
-            className={`w-full h-10 px-3 rounded-lg border text-sm focus:outline-none transition ${
-              activeField === "destination"
-                ? "border-sky-500 ring-1 ring-sky-500/40"
-                : isDark
-                ? "border-slate-700"
-                : "border-slate-300"
-            } ${
+            className={`w-full h-11 px-3.5 rounded-lg border-[1.5px] text-[15px] font-medium focus:outline-none transition ${
               isDark
-                ? "bg-slate-900 text-slate-100 placeholder:text-slate-400"
-                : "bg-white text-slate-900 placeholder:text-slate-500"
+                ? "bg-slate-900 text-white placeholder:text-slate-400 border-slate-600 focus:border-teal-400"
+                : "bg-white text-black placeholder:text-slate-600 border-slate-400 focus:border-teal-700"
             }`}
           />
         </div>
@@ -265,16 +259,16 @@ export default function DirectionsPanel({
           title="Reverse starting point and destination"
           className={`p-2 rounded-full transition cursor-pointer shrink-0 ${
             isDark
-              ? "text-slate-300 hover:bg-slate-800"
-              : "text-slate-700 hover:bg-slate-100"
+              ? "text-slate-200 hover:bg-slate-800"
+              : "text-slate-800 hover:bg-slate-100"
           }`}
         >
           <svg
-            className="w-5 h-5"
+            className="w-6 h-6"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.4"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
