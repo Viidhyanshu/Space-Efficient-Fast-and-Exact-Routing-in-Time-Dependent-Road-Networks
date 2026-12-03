@@ -22,15 +22,15 @@ const MODES: Array<{ id: TravelMode; label: string }> = [
 function ModeIcon({ id }: { id: TravelMode }) {
   switch (id) {
     case "all":
-      return <i className="fa-solid fa-diamond-turn-right text-[20px]" />;
+      return <i className="fa-solid fa-diamond-turn-right text-[22px]" />;
     case "car":
-      return <i className="fa-solid fa-car text-[20px]" />;
+      return <i className="fa-solid fa-car text-[22px]" />;
     case "motorcycle":
-      return <i className="fa-solid fa-motorcycle text-[20px]" />;
+      return <i className="fa-solid fa-motorcycle text-[22px]" />;
     case "transit":
-      return <i className="fa-solid fa-train-subway text-[20px]" />;
+      return <i className="fa-solid fa-train-subway text-[22px]" />;
     case "walk":
-      return <i className="fa-solid fa-person-walking text-[20px]" />;
+      return <i className="fa-solid fa-person-walking text-[22px]" />;
   }
 }
 
@@ -44,8 +44,8 @@ export default function TravelModeBar({
 
   return (
     <div className="px-4 pt-3 pb-2">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="relative flex items-center justify-center">
+        <div className="flex items-center justify-center gap-2">
           {MODES.map((m) => {
             const active = mode === m.id;
             return (
@@ -55,7 +55,7 @@ export default function TravelModeBar({
                 onClick={() => onChangeMode(m.id)}
                 title={m.label}
                 aria-label={m.label}
-                className={`px-4 py-2 rounded-full transition cursor-pointer ${
+                className={`inline-flex items-center justify-center leading-none px-4 py-2 rounded-full transition cursor-pointer ${
                   active
                     ? isDark
                       ? "bg-sky-500/25 text-sky-300"
@@ -76,7 +76,7 @@ export default function TravelModeBar({
           onClick={onClose}
           aria-label="Close directions"
           title="Close directions"
-          className={`p-1.5 rounded-full transition cursor-pointer ${
+          className={`absolute right-0 p-1.5 rounded-full transition cursor-pointer ${
             isDark
               ? "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               : "text-slate-700 hover:bg-slate-100 hover:text-slate-950"
@@ -87,13 +87,6 @@ export default function TravelModeBar({
           </svg>
         </button>
       </div>
-
-      {/* Subtle Google Maps style divider bar under active mode */}
-      <div
-        className={`mt-2 h-1 w-full rounded-full ${
-          isDark ? "bg-slate-800" : "bg-slate-200"
-        }`}
-      />
     </div>
   );
 }
