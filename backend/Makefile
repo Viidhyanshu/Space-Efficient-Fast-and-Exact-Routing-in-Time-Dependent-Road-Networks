@@ -27,6 +27,13 @@ $(TARGET): src/main.cpp $(CORE_OBJS)
 test: $(TEST_BINS)
 	@for t in $(TEST_BINS); do echo "Running $$t..."; ./$$t || exit 1; done
 
+bench: bin/benchmark_catchup
+	./bin/benchmark_catchup
+
+bin/benchmark_catchup: bench/benchmark_catchup.cpp $(CORE_OBJS)
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
 bin/tests/%: tests/%.cpp $(CORE_OBJS)
 	@mkdir -p bin/tests
 	$(CXX) $(TEST_CXXFLAGS) -o $@ $^
