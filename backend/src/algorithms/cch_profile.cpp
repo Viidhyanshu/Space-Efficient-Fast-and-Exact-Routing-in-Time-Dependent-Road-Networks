@@ -416,4 +416,67 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
     return res;
 }
 
+IntervalQueryResult CCHProfile::query_interval(NodeId source,
+                                               NodeId target,
+                                               Timestamp window_start,
+                                               Timestamp window_end) const {
+    const auto t_start = std::chrono::steady_clock::now();
+    IntervalQueryResult res;
+    if (window_end < window_start) {
+        std::swap(window_start, window_end);
+    }
+    window_start = std::clamp(window_start, 0.0, DEFAULT_PERIOD);
+    window_end = std::clamp(window_end, 0.0, DEFAULT_PERIOD);
+    res.window_start = window_start;
+    res.window_end = window_end;
+
+    ProfileQueryResult prof_res = query(source, target);
+    if (!prof_res.found) {
+        res.execution_time_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t_start).count();
+        return res;
+    }
+
+    // Candidate extrema of a PLF on [window_start, window_end] are endpoints and interior breakpoints
+    std::vector<Timestamp> candidates = {window_start, window_end};
+    for (const auto& bp : prof_res.travel_time_profile.breakpoints()) {
+        if (bp.departure_time > window_start + EPS && bp.departure_time < window_end - EPS) {
+            candidates.push_back(bp.departure_time);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end());
+
+    Timestamp best_tau = window_start;
+    Duration min_tt = INF_TIME;
+    Duration max_tt = 0.0;
+    for (Timestamp tau : candidates) {
+        Duration d = prof_res.travel_time_profile.evaluate(tau);
+        if (d < min_tt - EPS) {
+            min_tt = d;
+            best_tau = tau;
+        }
+        if (d > max_tt) {
+            max_tt = d;
+        }
+    }
+
+    res.found = true;
+    res.best_departure_time = best_tau;
+    res.best_arrival_time = best_tau + min_tt;
+    res.min_travel_time = min_tt;
+    res.max_travel_time_in_window = max_tt;
+    res.profile = std::move(prof_res.travel_time_profile);
+
+    for (const auto& sw : prof_res.path_switches) {
+        if (best_tau >= sw.start_time - EPS && best_tau <= sw.end_time + EPS) {
+            res.path = sw.path;
+            break;
+        }
+    }
+
+    res.execution_time_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t_start).count();
+    return res;
+}
+
 } // namespace catchup

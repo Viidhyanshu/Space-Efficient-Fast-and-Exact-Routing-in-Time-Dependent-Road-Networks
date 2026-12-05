@@ -30,6 +30,13 @@ public:
     // Full 4-stage CCH-Profile query returning exact travel_time_profile and path_switches.
     ProfileQueryResult query(NodeId source, NodeId target) const;
 
+    // CCH-Interval query (Section 2.1 / 3.2): find optimal departure time tau* in
+    // [window_start, window_end] minimizing travel time f_{st}(tau).
+    IntervalQueryResult query_interval(NodeId source,
+                                       NodeId target,
+                                       Timestamp window_start,
+                                       Timestamp window_end) const;
+
 private:
     const CCHGraph& cch_;
     const TimeDependentGraph& graph_;

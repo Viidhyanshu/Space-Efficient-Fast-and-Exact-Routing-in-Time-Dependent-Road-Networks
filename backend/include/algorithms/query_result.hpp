@@ -39,4 +39,18 @@ struct ProfileQueryResult {
     double total_time_ms = 0.0;
 };
 
+// Shared result structure for departure-time window queries (Section 2.1 / 3.2).
+struct IntervalQueryResult {
+    bool found = false;
+    Timestamp window_start = 0.0;
+    Timestamp window_end = 0.0;
+    Timestamp best_departure_time = 0.0;
+    Timestamp best_arrival_time = 0.0;
+    Duration min_travel_time = INF_TIME;
+    Duration max_travel_time_in_window = 0.0;
+    std::vector<NodeId> path;
+    TravelTimeProfile profile;
+    double execution_time_ms = 0.0;
+};
+
 } // namespace catchup
