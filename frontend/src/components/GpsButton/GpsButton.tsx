@@ -7,11 +7,12 @@ import { getCurrentLocation } from "@/lib/geolocation";
 
 export interface GpsButtonProps {
   theme: MapTheme;
-  onLocationFound: (coords: LatLon) => void;
+  onLocationFound: (coords: LatLon, zoom?: number) => void;
 }
 
 export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
   const [locating, setLocating] = useState(false);
+  const [zoomedIn, setZoomedIn] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const isDark = theme === "dark";
 
@@ -28,7 +29,9 @@ export default function GpsButton({ theme, onLocationFound }: GpsButtonProps) {
     setLocating(false);
 
     if (result) {
-      onLocationFound(result.coords);
+      const nextZoomedIn = !zoomedIn;
+      setZoomedIn(nextZoomedIn);
+      onLocationFound(result.coords, nextZoomedIn ? 18.5 : 14);
       if (result.approximate) {
         showNotice("Approximate IP location used (GPS blocked)");
       }

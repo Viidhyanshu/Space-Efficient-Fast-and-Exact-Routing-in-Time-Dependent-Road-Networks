@@ -40,9 +40,13 @@ export default function Home() {
 
   const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null);
   const [bearing, setBearing] = useState<number>(0);
+  const [userLocationZoom, setUserLocationZoom] = useState<number>(14);
+  const [userLocationSeq, setUserLocationSeq] = useState<number>(0);
 
-  const handleLocationFound = useCallback((coords: LatLon) => {
+  const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
+    setUserLocationZoom(targetZoom);
+    setUserLocationSeq((s) => s + 1);
     try {
       localStorage.setItem(LAST_LOC_KEY, JSON.stringify(coords));
     } catch {
@@ -156,6 +160,8 @@ export default function Home() {
       <RoutingMap
         theme={theme}
         userLocation={userLocation}
+        userLocationZoom={userLocationZoom}
+        userLocationSeq={userLocationSeq}
         searchedLocation={searchedLocation}
         originLocation={origin}
         destinationLocation={destination}

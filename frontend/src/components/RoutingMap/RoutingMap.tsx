@@ -21,6 +21,8 @@ export interface RoutingMapProps {
   targetNode?: number | null;
   activePath?: number[];
   userLocation?: LatLon | null;
+  userLocationZoom?: number;
+  userLocationSeq?: number;
   searchedLocation?: (LatLon & { label?: string }) | null;
   originLocation?: (LatLon & { label?: string }) | null;
   destinationLocation?: (LatLon & { label?: string }) | null;
@@ -43,6 +45,8 @@ export default function RoutingMap({
   targetNode = null,
   activePath = [],
   userLocation = null,
+  userLocationZoom = 14,
+  userLocationSeq = 0,
   searchedLocation = null,
   originLocation = null,
   destinationLocation = null,
@@ -422,10 +426,10 @@ export default function RoutingMap({
     if (!map || !userLocation) return;
     map.flyTo({
       center: [userLocation.lon, userLocation.lat],
-      zoom: 14,
+      zoom: userLocationZoom,
       duration: 800,
     });
-  }, [userLocation]);
+  }, [userLocation, userLocationZoom, userLocationSeq]);
 
   useEffect(() => {
     const map = mapRef.current;
