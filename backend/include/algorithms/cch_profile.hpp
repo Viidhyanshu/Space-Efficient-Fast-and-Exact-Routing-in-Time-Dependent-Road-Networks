@@ -27,6 +27,9 @@ public:
     // Stage 1: Extract the pruned bidirectional bound corridor C for (source, target).
     ProfileCorridor extract_corridor(NodeId source, NodeId target) const;
 
+    // Full 4-stage CCH-Profile query returning exact travel_time_profile and path_switches.
+    ProfileQueryResult query(NodeId source, NodeId target) const;
+
 private:
     const CCHGraph& cch_;
     const TimeDependentGraph& graph_;
