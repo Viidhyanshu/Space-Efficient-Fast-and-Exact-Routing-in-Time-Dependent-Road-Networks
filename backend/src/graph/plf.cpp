@@ -522,4 +522,126 @@ bool TravelTimeProfile::dominates(const TravelTimeProfile& a, const TravelTimePr
     return true;
 }
 
+namespace {
+
+void douglas_peucker_recursive(const std::vector<Breakpoint>& pts,
+                               size_t start_idx,
+                               size_t end_idx,
+                               Duration tol,
+                               std::vector<bool>& keep) {
+    if (end_idx <= start_idx + 1) {
+        return;
+    }
+
+    const Timestamp t1 = pts[start_idx].departure_time;
+    const Duration y1 = pts[start_idx].travel_time;
+    const Timestamp t2 = pts[end_idx].departure_time;
+    const Duration y2 = pts[end_idx].travel_time;
+
+    Duration max_err = -1.0;
+    size_t max_idx = start_idx;
+
+    for (size_t i = start_idx + 1; i < end_idx; ++i) {
+        const Duration approx_y = interpolate(pts[i].departure_time, t1, y1, t2, y2);
+        const Duration err = std::abs(pts[i].travel_time - approx_y);
+        if (err > max_err) {
+            max_err = err;
+            max_idx = i;
+        }
+    }
+
+    if (max_err > tol) {
+        keep[max_idx] = true;
+        douglas_peucker_recursive(pts, start_idx, max_idx, tol, keep);
+        douglas_peucker_recursive(pts, max_idx, end_idx, tol, keep);
+    }
+}
+
+} // namespace
+
+ApproximatedProfile TravelTimeProfile::approximate_bounds(Duration epsilon) const {
+    if (breakpoints_.size() <= 2 || epsilon <= 0.0) {
+        return {*this, *this};
+    }
+
+    const auto orig = unroll_over_period(*this);
+    const size_t m = orig.size();
+
+    // Use tol = epsilon / 2 so shifting by +/- epsilon / 2 yields total spread <= epsilon
+    const Duration half_eps = 0.5 * epsilon;
+    std::vector<bool> keep(m, false);
+    keep.front() = true;
+    keep.back() = true;
+    douglas_peucker_recursive(orig, 0, m - 1, half_eps, keep);
+
+    std::vector<size_t> approx_indices;
+    approx_indices.reserve(m);
+    for (size_t i = 0; i < m; ++i) {
+        if (keep[i]) {
+            approx_indices.push_back(i);
+        }
+    }
+
+    const size_t k = approx_indices.size();
+    std::vector<Breakpoint> lb_pts;
+    std::vector<Breakpoint> ub_pts;
+    lb_pts.reserve(k);
+    ub_pts.reserve(k);
+
+    for (size_t idx : approx_indices) {
+        lb_pts.push_back(Breakpoint{
+            orig[idx].departure_time,
+            std::max(EPS, orig[idx].travel_time - half_eps),
+        });
+        ub_pts.push_back(Breakpoint{
+            orig[idx].departure_time,
+            orig[idx].travel_time + half_eps,
+        });
+    }
+
+    // Tighten each approximated breakpoint back towards orig by the smaller adjacent segment error
+    auto min_lb_gap_on_segment = [&](size_t seg) -> Duration {
+        const size_t i0 = approx_indices[seg];
+        const size_t i1 = approx_indices[seg + 1];
+        Duration min_gap = INF_TIME;
+        for (size_t i = i0; i <= i1; ++i) {
+            const Duration lb_val = interpolate(
+                orig[i].departure_time, lb_pts[seg].departure_time, lb_pts[seg].travel_time,
+                lb_pts[seg + 1].departure_time, lb_pts[seg + 1].travel_time);
+            min_gap = std::min(min_gap, orig[i].travel_time - lb_val);
+        }
+        return std::max(0.0, min_gap);
+    };
+
+    auto min_ub_gap_on_segment = [&](size_t seg) -> Duration {
+        const size_t i0 = approx_indices[seg];
+        const size_t i1 = approx_indices[seg + 1];
+        Duration min_gap = INF_TIME;
+        for (size_t i = i0; i <= i1; ++i) {
+            const Duration ub_val = interpolate(
+                orig[i].departure_time, ub_pts[seg].departure_time, ub_pts[seg].travel_time,
+                ub_pts[seg + 1].departure_time, ub_pts[seg + 1].travel_time);
+            min_gap = std::min(min_gap, ub_val - orig[i].travel_time);
+        }
+        return std::max(0.0, min_gap);
+    };
+
+    for (size_t s = 1; s + 1 < k; ++s) {
+        const Duration move_lb = std::min(min_lb_gap_on_segment(s - 1), min_lb_gap_on_segment(s));
+        lb_pts[s].travel_time += move_lb;
+
+        const Duration move_ub = std::min(min_ub_gap_on_segment(s - 1), min_ub_gap_on_segment(s));
+        ub_pts[s].travel_time = std::max(EPS, ub_pts[s].travel_time - move_ub);
+    }
+
+    // Drop the duplicate endpoint at P before constructing periodic TravelTimeProfiles
+    lb_pts.pop_back();
+    ub_pts.pop_back();
+
+    return {
+        TravelTimeProfile(std::move(lb_pts), period_),
+        TravelTimeProfile(std::move(ub_pts), period_),
+    };
+}
+
 } // namespace catchup

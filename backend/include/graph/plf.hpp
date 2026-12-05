@@ -22,6 +22,7 @@ struct DominanceInterval {
 };
 
 struct MergeResult;
+struct ApproximatedProfile;
 
 // Periodic piecewise linear travel time function f : R -> R>0 (Section 2.1).
 class TravelTimeProfile {
@@ -58,6 +59,9 @@ public:
     // Returns true iff a(tau) <= b(tau) for all tau in [0, period) (Section 2.3 pruning).
     static bool dominates(const TravelTimeProfile& a, const TravelTimeProfile& b);
 
+    // Douglas-Peucker approximation into tightened lower and upper bound PLFs (Section 2.3).
+    ApproximatedProfile approximate_bounds(Duration epsilon = DEFAULT_APPROX_EPSILON) const;
+
     // Complexity |f| = number of breakpoints (Section 2.1).
     size_t complexity() const { return breakpoints_.size(); }
     bool empty() const { return breakpoints_.empty(); }
@@ -80,6 +84,11 @@ private:
 struct MergeResult {
     TravelTimeProfile merged;
     std::vector<DominanceInterval> intervals;
+};
+
+struct ApproximatedProfile {
+    TravelTimeProfile lower_bound;
+    TravelTimeProfile upper_bound;
 };
 
 } // namespace catchup
