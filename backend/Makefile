@@ -8,7 +8,7 @@ ALGO_SRCS = $(wildcard src/algorithms/*.cpp)
 UTIL_SRCS = $(wildcard src/utils/*.cpp)
 API_SRCS = $(wildcard src/api/*.cpp)
 
-CORE_SRCS = $(GRAPH_SRCS) $(CCH_SRCS) $(ALGO_SRCS) $(UTIL_SRCS)
+CORE_SRCS = $(GRAPH_SRCS) $(CCH_SRCS) $(ALGO_SRCS) $(UTIL_SRCS) $(API_SRCS)
 CORE_OBJS = $(CORE_SRCS:.cpp=.o)
 
 TARGET = bin/routing_engine
