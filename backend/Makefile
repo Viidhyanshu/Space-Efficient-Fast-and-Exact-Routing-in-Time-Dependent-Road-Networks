@@ -21,6 +21,9 @@ $(TARGET): src/main.cpp $(CORE_OBJS)
 	@mkdir -p bin
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
+run: $(TARGET)
+	./$(TARGET) --port 8080 --grid 12 12
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
