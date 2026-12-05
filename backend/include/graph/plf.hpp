@@ -36,6 +36,10 @@ public:
     // Return a FIFO-compliant copy by clamping arrival times monotonically (including wrap-around).
     TravelTimeProfile enforce_fifo() const;
 
+    // Link two travel time functions: (g o f)(tau) = f(tau) + g(tau + f(tau)) (Section 2.1).
+    // Traverses first f (arc uv), then g (arc vw).
+    static TravelTimeProfile link(const TravelTimeProfile& g, const TravelTimeProfile& f);
+
     // Complexity |f| = number of breakpoints (Section 2.1).
     size_t complexity() const { return breakpoints_.size(); }
     bool empty() const { return breakpoints_.empty(); }
