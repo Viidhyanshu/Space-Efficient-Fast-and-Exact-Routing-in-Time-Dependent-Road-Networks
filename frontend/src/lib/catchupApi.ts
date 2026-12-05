@@ -1,4 +1,4 @@
-import type { RoadArc, RoadNode } from "@/types/routing";
+import type { AlternativeRoute, RoadArc, RoadNode } from "@/types/routing";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 
@@ -89,21 +89,33 @@ export async function fetchGraph(): Promise<GraphResponse> {
   return getJson<GraphResponse>("/api/graph");
 }
 
+export interface OsmLoadResult {
+  stats: EngineStats | null;
+  alternatives: AlternativeRoute[];
+}
+
 export async function loadOsmGraph(
   srcLat: number,
   srcLon: number,
   dstLat: number,
   dstLon: number
-): Promise<EngineStats | null> {
+): Promise<OsmLoadResult> {
   try {
     const res = await fetch(
       `/api/osm-graph?srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}`
     );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { ok?: boolean; stats?: EngineStats };
-    return data.stats ?? null;
+    if (!res.ok) return { stats: null, alternatives: [] };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      stats?: EngineStats;
+      alternatives?: AlternativeRoute[];
+    };
+    return {
+      stats: data.stats ?? null,
+      alternatives: data.alternatives ?? [],
+    };
   } catch {
-    return null;
+    return { stats: null, alternatives: [] };
   }
 }
 

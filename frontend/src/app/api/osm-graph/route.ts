@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { AlternativeRoute, RouteStep } from "@/types/routing";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 
@@ -51,13 +52,103 @@ function speedForHighway(hw?: string): number {
 }
 
 const bboxCache = new Map<string, string>();
+const altCache = new Map<string, AlternativeRoute[]>();
+
+interface OsrmStep {
+  name?: string;
+  ref?: string;
+  distance: number;
+  duration: number;
+  maneuver?: {
+    type?: string;
+    modifier?: string;
+  };
+}
 
 interface OsrmRoute {
   duration: number;
   distance: number;
+  legs?: { summary?: string; steps?: OsrmStep[] }[];
   geometry: {
     coordinates: [number, number][];
   };
+}
+
+function formatStepInstruction(step: OsrmStep): string {
+  const type = step.maneuver?.type ?? "continue";
+  const mod = step.maneuver?.modifier ? step.maneuver.modifier.replace(/-/g, " ") : "";
+  const road = step.name || step.ref || "";
+  const onto = road ? ` onto ${road}` : "";
+
+  switch (type) {
+    case "depart":
+      return road ? `Head ${mod || "forward"} on ${road}` : `Depart ${mod || "forward"}`;
+    case "arrive":
+      return "Arrive at destination";
+    case "turn":
+      return `Turn ${mod || "ahead"}${onto}`;
+    case "new name":
+    case "continue":
+      return `Continue${mod ? ` ${mod}` : ""}${onto}`;
+    case "merge":
+      return `Merge ${mod}${onto}`;
+    case "on ramp":
+    case "off ramp":
+      return `Take ramp ${mod}${onto}`;
+    case "fork":
+      return `Keep ${mod || "ahead"} at fork${onto}`;
+    case "roundabout":
+    case "rotary":
+      return `Enter roundabout${onto}`;
+    default:
+      return `${type}${mod ? ` ${mod}` : ""}${onto}`;
+  }
+}
+
+async function fetchOsrmAlternatives(
+  srcLat: number,
+  srcLon: number,
+  dstLat: number,
+  dstLon: number
+): Promise<AlternativeRoute[]> {
+  const key = `${srcLat.toFixed(3)},${srcLon.toFixed(3)}->${dstLat.toFixed(3)},${dstLon.toFixed(3)}`;
+  const cached = altCache.get(key);
+  if (cached) return cached;
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${srcLon},${srcLat};${dstLon},${dstLat}?alternatives=true&steps=true&overview=simplified&geometries=geojson`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "RouteWise-CATCHUp/1.0", Accept: "application/json" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { code?: string; routes?: OsrmRoute[] };
+    if (data.code !== "Ok" || !data.routes) return [];
+
+    const alts: AlternativeRoute[] = data.routes.map((r, idx) => {
+      const leg = r.legs?.[0];
+      const steps: RouteStep[] = (leg?.steps ?? []).map((st) => ({
+        instruction: formatStepInstruction(st),
+        roadName: st.name || st.ref || "",
+        maneuverType: st.maneuver?.type ?? "continue",
+        modifier: st.maneuver?.modifier,
+        distanceMeters: st.distance,
+        durationSec: st.duration,
+      }));
+      return {
+        summary: leg?.summary ? `via ${leg.summary}` : idx === 0 ? "Fastest route" : `Alternative ${idx}`,
+        distanceMeters: r.distance,
+        durationSec: r.duration,
+        coordinates: r.geometry.coordinates,
+        steps,
+      };
+    });
+
+    altCache.set(key, alts);
+    return alts;
+  } catch {
+    return [];
+  }
 }
 
 async function fetchOsrmCorridorGraph(
@@ -180,16 +271,21 @@ export async function GET(req: NextRequest) {
   const cacheKey = isIntercity
     ? `od:${srcLat.toFixed(3)},${srcLon.toFixed(3)}->${dstLat.toFixed(3)},${dstLon.toFixed(3)}`
     : `${south.toFixed(2)},${west.toFixed(2)},${north.toFixed(2)},${east.toFixed(2)}:${isWide}`;
+  const altsPromise = fetchOsrmAlternatives(srcLat, srcLon, dstLat, dstLon);
+
   const cachedPayload = bboxCache.get(cacheKey);
   if (cachedPayload) {
-    const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: cachedPayload,
-    });
+    const [loadRes, alternatives] = await Promise.all([
+      fetch(`${API_BASE}/api/graph/load`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: cachedPayload,
+      }),
+      altsPromise,
+    ]);
     if (loadRes.ok) {
       const stats = await loadRes.json();
-      return NextResponse.json({ ok: true, cached: true, stats });
+      return NextResponse.json({ ok: true, cached: true, stats, alternatives });
     }
   }
 
@@ -199,14 +295,17 @@ export async function GET(req: NextRequest) {
     const osrmPayload = await fetchOsrmCorridorGraph(srcLat, srcLon, dstLat, dstLon, stepM);
     if (osrmPayload) {
       bboxCache.set(cacheKey, osrmPayload);
-      const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: osrmPayload,
-      });
+      const [loadRes, alternatives] = await Promise.all([
+        fetch(`${API_BASE}/api/graph/load`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: osrmPayload,
+        }),
+        altsPromise,
+      ]);
       if (loadRes.ok) {
         const stats = await loadRes.json();
-        return NextResponse.json({ ok: true, source: "osrm-corridor", stats });
+        return NextResponse.json({ ok: true, source: "osrm-corridor", stats, alternatives });
       }
     }
   }
@@ -393,29 +492,35 @@ export async function GET(req: NextRequest) {
 
     const payload = lines.join("\n");
     bboxCache.set(cacheKey, payload);
-    const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: payload,
-    });
+    const [loadRes, alternatives] = await Promise.all([
+      fetch(`${API_BASE}/api/graph/load`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: payload,
+      }),
+      altsPromise,
+    ]);
 
     if (!loadRes.ok) {
       return NextResponse.json({ error: "Backend failed to load OSM graph" }, { status: 502 });
     }
     const stats = await loadRes.json();
-    return NextResponse.json({ ok: true, stats });
+    return NextResponse.json({ ok: true, stats, alternatives });
   } catch (err) {
     const fallbackPayload = await fetchOsrmCorridorGraph(srcLat, srcLon, dstLat, dstLon, 150);
     if (fallbackPayload) {
       bboxCache.set(cacheKey, fallbackPayload);
-      const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: fallbackPayload,
-      });
+      const [loadRes, alternatives] = await Promise.all([
+        fetch(`${API_BASE}/api/graph/load`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: fallbackPayload,
+        }),
+        altsPromise,
+      ]);
       if (loadRes.ok) {
         const stats = await loadRes.json();
-        return NextResponse.json({ ok: true, source: "osrm-fallback", stats });
+        return NextResponse.json({ ok: true, source: "osrm-fallback", stats, alternatives });
       }
     }
     return NextResponse.json(

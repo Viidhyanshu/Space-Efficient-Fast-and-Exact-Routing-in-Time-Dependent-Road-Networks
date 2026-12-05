@@ -24,7 +24,7 @@ import {
   type ProfileResponse,
   type RouteResponse,
 } from "@/lib/catchupApi";
-import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
+import type { AlternativeRoute, LatLon, RoadArc, RoadNode } from "@/types/routing";
 
 const LAST_LOC_KEY = "routewise_last_location";
 
@@ -68,6 +68,8 @@ export default function Home() {
   const [routingLoading, setRoutingLoading] = useState(false);
   const [trafficSeq, setTrafficSeq] = useState(0);
   const [graphReadySeq, setGraphReadySeq] = useState(0);
+  const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
+  const [selectedAltIndex, setSelectedAltIndex] = useState(0);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -152,14 +154,18 @@ export default function Home() {
     });
 
     loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon)
-      .then(() =>
-        Promise.all([
+      .then((osmRes) => {
+        if (!cancelled) {
+          setAlternatives(osmRes.alternatives);
+          setSelectedAltIndex(0);
+        }
+        return Promise.all([
           fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
           fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
           fetchGraph(),
           fetchStats(),
-        ])
-      )
+        ]);
+      })
       .then(([prof, iv, g, s]) => {
         if (cancelled) return;
         setProfileResult(prof);
@@ -263,6 +269,10 @@ export default function Home() {
           onLocationFound={handleLocationFound}
           onSwap={handleSwap}
           onClose={() => setDirectionsOpen(false)}
+          alternatives={alternatives}
+          selectedAltIndex={selectedAltIndex}
+          onSelectAlternative={setSelectedAltIndex}
+          cchTravelTimeSec={routeResult?.found ? routeResult.travel_time : null}
         />
       ) : (
         <SearchBar
@@ -311,7 +321,13 @@ export default function Home() {
         theme={theme}
         nodes={graphNodes}
         arcs={[]}
-        activePath={routeResult?.nodes ?? []}
+        activePath={selectedAltIndex === 0 ? (routeResult?.nodes ?? []) : []}
+        activeCoordinates={
+          selectedAltIndex > 0 ? alternatives[selectedAltIndex]?.coordinates : undefined
+        }
+        alternativePaths={alternatives
+          .filter((_, idx) => idx !== selectedAltIndex)
+          .map((alt) => alt.coordinates)}
         userLocation={userLocation}
         userLocationZoom={userLocationZoom}
         userLocationSeq={userLocationSeq}

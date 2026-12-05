@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { LatLon } from "@/types/routing";
+import type { AlternativeRoute, LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
 import { getCurrentLocation } from "@/lib/geolocation";
 import TravelModeBar, { type TravelMode } from "./TravelModeBar";
@@ -19,6 +19,23 @@ export interface DirectionsPanelProps {
   onLocationFound?: (coords: LatLon) => void;
   onSwap: () => void;
   onClose: () => void;
+  alternatives?: AlternativeRoute[];
+  selectedAltIndex?: number;
+  onSelectAlternative?: (index: number) => void;
+  cchTravelTimeSec?: number | null;
+}
+
+function formatDist(meters: number): string {
+  if (meters >= 1000) return `${(meters / 1000).toFixed(1)} km`;
+  return `${Math.round(meters)} m`;
+}
+
+function formatDur(sec: number): string {
+  const mins = Math.round(sec / 60);
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h} hr ${m} min`;
 }
 
 interface Suggestion {
@@ -54,6 +71,10 @@ export default function DirectionsPanel({
   onLocationFound,
   onSwap,
   onClose,
+  alternatives = [],
+  selectedAltIndex = 0,
+  onSelectAlternative,
+  cchTravelTimeSec = null,
 }: DirectionsPanelProps) {
   const [travelMode, setTravelMode] = useState<TravelMode>("all");
   const [originText, setOriginText] = useState(origin?.label ?? "");
@@ -435,6 +456,133 @@ export default function DirectionsPanel({
                   </div>
                 </button>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Route Alternatives & Turn-by-Turn Directions */}
+      {suggestions.length === 0 && alternatives.length > 0 && (
+        <div
+          className={`flex-1 flex flex-col min-h-0 border-t ${
+            isDark ? "border-slate-800" : "border-slate-200"
+          }`}
+        >
+          {/* Route Option Cards */}
+          <div
+            className={`divide-y ${
+              isDark ? "divide-slate-800" : "divide-slate-100"
+            }`}
+          >
+            {alternatives.map((alt, idx) => {
+              const isSelected = idx === selectedAltIndex;
+              const durSec =
+                idx === 0 && cchTravelTimeSec != null ? cchTravelTimeSec : alt.durationSec;
+              return (
+                <button
+                  key={`${alt.summary}-${idx}`}
+                  type="button"
+                  onClick={() => onSelectAlternative?.(idx)}
+                  className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer border-l-4 ${
+                    isSelected
+                      ? isDark
+                        ? "border-l-sky-400 bg-sky-950/35"
+                        : "border-l-sky-600 bg-sky-50/70"
+                      : isDark
+                        ? "border-l-transparent hover:bg-slate-900"
+                        : "border-l-transparent hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div
+                      className={`text-sm font-semibold truncate ${
+                        isDark ? "text-slate-100" : "text-slate-900"
+                      }`}
+                    >
+                      {alt.summary}
+                    </div>
+                    <div
+                      className={`text-xs mt-0.5 ${
+                        isDark ? "text-slate-400" : "text-slate-500"
+                      }`}
+                    >
+                      {idx === 0 ? "Fastest via CATCHUp TD-CCH" : "Alternative corridor"}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div
+                      className={`text-sm font-semibold ${
+                        isSelected
+                          ? isDark
+                            ? "text-sky-300"
+                            : "text-sky-700"
+                          : isDark
+                            ? "text-slate-200"
+                            : "text-slate-800"
+                      }`}
+                    >
+                      {formatDur(durSec)}
+                    </div>
+                    <div
+                      className={`text-xs ${
+                        isDark ? "text-slate-400" : "text-slate-500"
+                      }`}
+                    >
+                      {formatDist(alt.distanceMeters)}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Turn-by-Turn Steps */}
+          {alternatives[selectedAltIndex]?.steps?.length > 0 && (
+            <div
+              className={`flex-1 overflow-y-auto border-t px-4 py-2 ${
+                isDark ? "border-slate-800" : "border-slate-200"
+              }`}
+            >
+              <div
+                className={`text-[11px] font-semibold uppercase tracking-wide py-1.5 ${
+                  isDark ? "text-slate-400" : "text-slate-500"
+                }`}
+              >
+                Turn-by-turn directions
+              </div>
+              <ol className="divide-y divide-slate-200/60 dark:divide-slate-800/80">
+                {alternatives[selectedAltIndex].steps.map((step, sIdx) => (
+                  <li key={sIdx} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span
+                        className={`mt-0.5 w-5 h-5 rounded-full text-[11px] font-mono flex items-center justify-center shrink-0 ${
+                          isDark
+                            ? "bg-slate-800 text-slate-300"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {sIdx + 1}
+                      </span>
+                      <span
+                        className={`text-xs leading-relaxed ${
+                          isDark ? "text-slate-200" : "text-slate-800"
+                        }`}
+                      >
+                        {step.instruction}
+                      </span>
+                    </div>
+                    {step.distanceMeters > 0 && (
+                      <span
+                        className={`text-[11px] font-mono shrink-0 ${
+                          isDark ? "text-slate-400" : "text-slate-500"
+                        }`}
+                      >
+                        {formatDist(step.distanceMeters)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
             </div>
           )}
         </div>

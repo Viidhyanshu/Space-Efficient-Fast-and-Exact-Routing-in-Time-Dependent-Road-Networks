@@ -20,6 +20,8 @@ export interface RoutingMapProps {
   sourceNode?: number | null;
   targetNode?: number | null;
   activePath?: number[];
+  activeCoordinates?: [number, number][];
+  alternativePaths?: [number, number][][];
   userLocation?: LatLon | null;
   userLocationZoom?: number;
   userLocationSeq?: number;
@@ -44,6 +46,8 @@ export default function RoutingMap({
   sourceNode = null,
   targetNode = null,
   activePath = [],
+  activeCoordinates,
+  alternativePaths = [],
   userLocation = null,
   userLocationZoom = 14,
   userLocationSeq = 0,
@@ -73,6 +77,8 @@ export default function RoutingMap({
     sourceNode,
     targetNode,
     activePath,
+    activeCoordinates,
+    alternativePaths,
     userLocation,
     searchedLocation,
     originLocation,
@@ -84,6 +90,8 @@ export default function RoutingMap({
     sourceNode,
     targetNode,
     activePath,
+    activeCoordinates,
+    alternativePaths,
     userLocation,
     searchedLocation,
     originLocation,
@@ -100,6 +108,8 @@ export default function RoutingMap({
       sourceNode: s,
       targetNode: t,
       activePath: path,
+      activeCoordinates: explicitCoords,
+      alternativePaths: altPaths,
       userLocation: gps,
       searchedLocation: searched,
       originLocation: orig,
@@ -128,10 +138,13 @@ export default function RoutingMap({
       });
     }
 
-    const pathCoords: [number, number][] = [];
-    for (const id of path) {
-      const n = nodeById.get(id);
-      if (n) pathCoords.push([n.lon, n.lat]);
+    const pathCoords: [number, number][] =
+      explicitCoords && explicitCoords.length >= 2 ? explicitCoords : [];
+    if (pathCoords.length === 0) {
+      for (const id of path) {
+        const n = nodeById.get(id);
+        if (n) pathCoords.push([n.lon, n.lat]);
+      }
     }
 
     const nodeFeatures: GeoJSON.Feature<GeoJSON.Point>[] = curNodes.map((n) => ({
@@ -160,6 +173,17 @@ export default function RoutingMap({
     (map.getSource("network-arcs") as GeoJSONSource | undefined)?.setData({
       type: "FeatureCollection",
       features: arcFeatures,
+    });
+
+    (map.getSource("alt-paths") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: altPaths
+        .filter((coords) => coords.length >= 2)
+        .map((coords, idx) => ({
+          type: "Feature",
+          properties: { idx },
+          geometry: { type: "LineString", coordinates: coords },
+        })),
     });
 
     (map.getSource("active-path") as GeoJSONSource | undefined)?.setData({
@@ -227,6 +251,24 @@ export default function RoutingMap({
             "line-color": "#64748b",
             "line-width": 2.5,
             "line-opacity": 0.55,
+          },
+        });
+      }
+
+      if (!map.getSource("alt-paths")) {
+        map.addSource("alt-paths", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: "alt-paths-layer",
+          type: "line",
+          source: "alt-paths",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#94a3b8",
+            "line-width": 4,
+            "line-opacity": 0.65,
           },
         });
       }
@@ -414,6 +456,8 @@ export default function RoutingMap({
     sourceNode,
     targetNode,
     activePath,
+    activeCoordinates,
+    alternativePaths,
     userLocation,
     searchedLocation,
     originLocation,

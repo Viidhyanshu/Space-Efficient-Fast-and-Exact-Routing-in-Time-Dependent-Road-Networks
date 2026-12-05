@@ -19,3 +19,20 @@ export interface RoadArc {
   to: number;
   profile?: TimePoint[];
 }
+
+export interface RouteStep {
+  instruction: string;
+  roadName: string;
+  maneuverType: string;
+  modifier?: string;
+  distanceMeters: number;
+  durationSec: number;
+}
+
+export interface AlternativeRoute {
+  summary: string;
+  distanceMeters: number;
+  durationSec: number;
+  coordinates: [number, number][];
+  steps: RouteStep[];
+}
