@@ -7,6 +7,7 @@ import {
   setWorkerCount,
   setWorkerUrl,
   type GeoJSONSource,
+  type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
@@ -31,7 +32,26 @@ export interface RoutingMapProps {
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
-const BRIGHT_STYLE_URL = "https://tiles.openfreemap.org/styles/bright";
+const OSM_RASTER_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    },
+  },
+  layers: [
+    {
+      id: "osm-tiles",
+      type: "raster",
+      source: "osm",
+    },
+  ],
+};
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
@@ -341,7 +361,7 @@ export default function RoutingMap({
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: BRIGHT_STYLE_URL,
+      style: OSM_RASTER_STYLE,
       center: [initialCenter.lon, initialCenter.lat],
       zoom: initialZoom,
       fadeDuration: 0,
@@ -357,18 +377,6 @@ export default function RoutingMap({
 
     map.on("load", () => {
       loadedRef.current = true;
-
-      // Show POI, landmark, and road/street names at lower zoom levels (like Google Maps)
-      for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
-        if (map.getLayer(poiLayer)) {
-          map.setLayerZoomRange(poiLayer, 11, 24);
-          map.setLayoutProperty(poiLayer, "icon-optional", true);
-        }
-      }
-      if (map.getLayer("highway-name-major")) map.setLayerZoomRange("highway-name-major", 10, 24);
-      if (map.getLayer("highway-name-minor")) map.setLayerZoomRange("highway-name-minor", 12, 24);
-      if (map.getLayer("highway-name-path")) map.setLayerZoomRange("highway-name-path", 13, 24);
-
       ensureSourcesAndLayers(map);
 
       map.on("click", "network-nodes-layer", (e) => {
