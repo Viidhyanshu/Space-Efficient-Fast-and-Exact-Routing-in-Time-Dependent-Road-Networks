@@ -344,6 +344,8 @@ export default function RoutingMap({
       style: BRIGHT_STYLE_URL,
       center: [initialCenter.lon, initialCenter.lat],
       zoom: initialZoom,
+      pitch: 45,
+      maxPitch: 75,
       fadeDuration: 0,
       refreshExpiredTiles: false,
       attributionControl: {},
@@ -368,6 +370,40 @@ export default function RoutingMap({
       if (map.getLayer("highway-name-major")) map.setLayerZoomRange("highway-name-major", 10, 24);
       if (map.getLayer("highway-name-minor")) map.setLayerZoomRange("highway-name-minor", 12, 24);
       if (map.getLayer("highway-name-path")) map.setLayerZoomRange("highway-name-path", 13, 24);
+
+      // Add 3D extruded buildings before the first label/symbol layer
+      if (map.getSource("openmaptiles") && !map.getLayer("3d-buildings")) {
+        const firstSymbolId = map
+          .getStyle()
+          .layers?.find((l) => l.type === "symbol")?.id;
+
+        map.addLayer(
+          {
+            id: "3d-buildings",
+            source: "openmaptiles",
+            "source-layer": "building",
+            type: "fill-extrusion",
+            minzoom: 14,
+            paint: {
+              "fill-extrusion-color": [
+                "interpolate",
+                ["linear"],
+                ["coalesce", ["get", "render_height"], 10],
+                0,
+                "#e6dfd5",
+                25,
+                "#d5cbbd",
+                60,
+                "#c2b5a3",
+              ],
+              "fill-extrusion-height": ["coalesce", ["get", "render_height"], 10],
+              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+              "fill-extrusion-opacity": 0.85,
+            },
+          },
+          firstSymbolId
+        );
+      }
 
       ensureSourcesAndLayers(map);
 
@@ -422,7 +458,8 @@ export default function RoutingMap({
     if (!map || !userLocation) return;
     map.flyTo({
       center: [userLocation.lon, userLocation.lat],
-      zoom: 14,
+      zoom: 15,
+      pitch: 45,
       duration: 800,
     });
   }, [userLocation]);
@@ -432,7 +469,8 @@ export default function RoutingMap({
     if (!map || !searchedLocation) return;
     map.flyTo({
       center: [searchedLocation.lon, searchedLocation.lat],
-      zoom: 15,
+      zoom: 15.5,
+      pitch: 45,
       duration: 800,
     });
   }, [searchedLocation]);
