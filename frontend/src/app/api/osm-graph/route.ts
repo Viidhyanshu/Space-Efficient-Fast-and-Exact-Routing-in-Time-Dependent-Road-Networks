@@ -50,6 +50,8 @@ function speedForHighway(hw?: string): number {
   }
 }
 
+const bboxCache = new Map<string, string>();
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const srcLat = Number(searchParams.get("srcLat"));
@@ -80,7 +82,21 @@ export async function GET(req: NextRequest) {
     ? "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary"
     : "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|unclassified|residential";
 
-  const query = `[out:json][timeout:12];(way["highway"~"${highwayRegex}"](${south},${west},${north},${east});>;);out body;`;
+  const cacheKey = `${south.toFixed(2)},${west.toFixed(2)},${north.toFixed(2)},${east.toFixed(2)}:${isWide}`;
+  const cachedPayload = bboxCache.get(cacheKey);
+  if (cachedPayload) {
+    const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: cachedPayload,
+    });
+    if (loadRes.ok) {
+      const stats = await loadRes.json();
+      return NextResponse.json({ ok: true, cached: true, stats });
+    }
+  }
+
+  const query = `[out:json][timeout:20];(way["highway"~"${highwayRegex}"](${south},${west},${north},${east});>;);out body;`;
 
   const overpassEndpoints = [
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
@@ -89,9 +105,8 @@ export async function GET(req: NextRequest) {
   ];
 
   try {
-    let data: { elements?: OverpassElement[] } | null = null;
-    for (const endpoint of overpassEndpoints) {
-      try {
+    const data = await Promise.any(
+      overpassEndpoints.map(async (endpoint) => {
         const ovRes = await fetch(endpoint, {
           method: "POST",
           headers: {
@@ -100,26 +115,20 @@ export async function GET(req: NextRequest) {
             Accept: "application/json",
           },
           body: `data=${encodeURIComponent(query)}`,
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(20000),
         });
-        if (!ovRes.ok) continue;
+        if (!ovRes.ok) throw new Error(`HTTP ${ovRes.status}`);
         const text = await ovRes.text();
-        if (!text.trim().startsWith("{")) continue;
-        data = JSON.parse(text) as { elements?: OverpassElement[] };
-        if (data.elements && data.elements.length > 0) break;
-      } catch {
-        // Try next Overpass mirror
-      }
-    }
+        if (!text.trim().startsWith("{")) throw new Error("Non-JSON response");
+        const parsed = JSON.parse(text) as { elements?: OverpassElement[] };
+        if (!parsed.elements || parsed.elements.length === 0) {
+          throw new Error("Empty elements");
+        }
+        return parsed;
+      })
+    );
 
-    if (!data || !data.elements) {
-      return NextResponse.json(
-        { error: "All Overpass mirrors failed or timed out" },
-        { status: 502 }
-      );
-    }
-
-    const elements = data.elements;
+    const elements = data.elements ?? [];
 
     const osmNodes = new Map<number, { lat: number; lon: number }>();
     const ways: OverpassWay[] = [];
@@ -189,8 +198,40 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Connected road component too small" }, { status: 404 });
     }
 
+    // Decimate degree-2 shape nodes along ways (keep intersections + points every >= 250m)
+    // so CCH customization finishes in < 1s while routes still follow real road curves.
+    const keptWays: { nodes: number[]; tags?: Record<string, string> }[] = [];
+    const keptSet = new Set<number>();
+    const bestSet = new Set(bestComp);
+
+    for (const w of ways) {
+      const filtered: number[] = [];
+      let lastKeptCoord: { lat: number; lon: number } | null = null;
+      for (let i = 0; i < w.nodes.length; i++) {
+        const nid = w.nodes[i];
+        if (!bestSet.has(nid)) continue;
+        const coord = osmNodes.get(nid)!;
+        const deg = adj.get(nid)?.length ?? 0;
+        const isEndpoint = i === 0 || i === w.nodes.length - 1;
+        const isIntersection = deg !== 2;
+        const farEnough =
+          lastKeptCoord === null ||
+          haversineMeters(lastKeptCoord.lat, lastKeptCoord.lon, coord.lat, coord.lon) >= 250;
+
+        if (isEndpoint || isIntersection || farEnough) {
+          filtered.push(nid);
+          keptSet.add(nid);
+          lastKeptCoord = coord;
+        }
+      }
+      if (filtered.length >= 2) {
+        keptWays.push({ nodes: filtered, tags: w.tags });
+      }
+    }
+
+    const keptNodes = Array.from(keptSet);
     const idMap = new Map<number, number>();
-    bestComp.forEach((osmId, idx) => idMap.set(osmId, idx));
+    keptNodes.forEach((osmId, idx) => idMap.set(osmId, idx));
 
     const arcLines: string[] = [];
     const seenArc = new Set<string>();
@@ -209,7 +250,7 @@ export async function GET(req: NextRequest) {
       arcLines.push(`${uIdx} ${vIdx} 5 0 ${d0} 30600 ${dM} 43200 ${dMid} 64800 ${dE} 79200 ${d0}`);
     };
 
-    for (const w of ways) {
+    for (const w of keptWays) {
       const hw = w.tags?.highway;
       const speed = speedForHighway(hw);
       const oneway = w.tags?.oneway === "yes" || hw === "motorway" || (hw?.endsWith("_link") ?? false);
@@ -228,14 +269,15 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const lines: string[] = [`${bestComp.length} ${arcLines.length}`];
-    for (let i = 0; i < bestComp.length; i++) {
-      const c = osmNodes.get(bestComp[i])!;
+    const lines: string[] = [`${keptNodes.length} ${arcLines.length}`];
+    for (let i = 0; i < keptNodes.length; i++) {
+      const c = osmNodes.get(keptNodes[i])!;
       lines.push(`${i} ${c.lat.toFixed(6)} ${c.lon.toFixed(6)}`);
     }
     lines.push(...arcLines);
 
     const payload = lines.join("\n");
+    bboxCache.set(cacheKey, payload);
     const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
       method: "POST",
       headers: { "Content-Type": "text/plain" },
