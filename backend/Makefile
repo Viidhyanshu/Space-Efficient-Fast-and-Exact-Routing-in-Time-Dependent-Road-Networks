@@ -1,0 +1,36 @@
+CXX = clang++
+CXXFLAGS = -std=c++20 -O3 -Wall -Wextra -Iinclude
+TEST_CXXFLAGS = -std=c++20 -O2 -g -Wall -Wextra -Iinclude
+
+GRAPH_SRCS = $(wildcard src/graph/*.cpp)
+ALGO_SRCS = $(wildcard src/algorithms/*.cpp)
+UTIL_SRCS = $(wildcard src/utils/*.cpp)
+API_SRCS = $(wildcard src/api/*.cpp)
+
+CORE_SRCS = $(GRAPH_SRCS) $(ALGO_SRCS) $(UTIL_SRCS)
+CORE_OBJS = $(CORE_SRCS:.cpp=.o)
+
+TARGET = bin/routing_engine
+TEST_BINS = $(patsubst tests/%.cpp,bin/tests/%,$(wildcard tests/*.cpp))
+
+all:
+	@if [ -f src/main.cpp ]; then $(MAKE) $(TARGET); else echo "No src/main.cpp yet — core objects ready."; fi
+
+$(TARGET): src/main.cpp $(CORE_OBJS)
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+%.o: %.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+test: $(TEST_BINS)
+	@for t in $(TEST_BINS); do echo "Running $$t..."; ./$$t || exit 1; done
+
+bin/tests/%: tests/%.cpp $(CORE_OBJS)
+	@mkdir -p bin/tests
+	$(CXX) $(TEST_CXXFLAGS) -o $@ $^
+
+clean:
+	rm -rf src/*/*.o src/*.o bin
+
+.PHONY: all test clean
