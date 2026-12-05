@@ -89,6 +89,24 @@ export async function fetchGraph(): Promise<GraphResponse> {
   return getJson<GraphResponse>("/api/graph");
 }
 
+export async function loadOsmGraph(
+  srcLat: number,
+  srcLon: number,
+  dstLat: number,
+  dstLon: number
+): Promise<EngineStats | null> {
+  try {
+    const res = await fetch(
+      `/api/osm-graph?srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; stats?: EngineStats };
+    return data.stats ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRoute(
   srcLat: number,
   srcLon: number,

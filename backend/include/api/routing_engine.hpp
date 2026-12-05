@@ -52,6 +52,9 @@ public:
     bool ensure_graph_covers(double src_lat, double src_lon,
                              double dst_lat, double dst_lon);
 
+    // Replace the active graph (e.g. with a real OSM road network) and run Phase 1 + Phase 2.
+    void load_graph(TimeDependentGraph new_graph);
+
     // Graph & CCH accessors
     const TimeDependentGraph& graph() const { return graph_; }
     const CCHGraph& cch() const { return cch_; }

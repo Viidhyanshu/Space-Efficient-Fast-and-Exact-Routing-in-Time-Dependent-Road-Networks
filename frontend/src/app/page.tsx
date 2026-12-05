@@ -17,6 +17,7 @@ import {
   fetchProfile,
   fetchRoute,
   fetchStats,
+  loadOsmGraph,
   updateTraffic,
   type EngineStats,
   type IntervalResponse,
@@ -66,6 +67,7 @@ export default function Home() {
   const [intervalResult, setIntervalResult] = useState<IntervalResponse | null>(null);
   const [routingLoading, setRoutingLoading] = useState(false);
   const [trafficSeq, setTrafficSeq] = useState(0);
+  const [graphReadySeq, setGraphReadySeq] = useState(0);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -141,9 +143,46 @@ export default function Home() {
     };
   }, []);
 
-  // Query CCH-EA route whenever origin, destination, departureSec, or traffic updates
+  // Load real OSM road network for the selected OD pair, then compute 24h Profile & Interval
   useEffect(() => {
     if (!origin || !destination || !backendConnected) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setRoutingLoading(true);
+    });
+
+    loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon)
+      .then(() =>
+        Promise.all([
+          fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
+          fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
+          fetchGraph(),
+          fetchStats(),
+        ])
+      )
+      .then(([prof, iv, g, s]) => {
+        if (cancelled) return;
+        setProfileResult(prof);
+        setIntervalResult(iv);
+        setGraphNodes(g.nodes);
+        setGraphArcs(g.arcs);
+        setEngineStats(s);
+        setGraphReadySeq((seq) => seq + 1);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProfileResult(null);
+          setIntervalResult(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [origin, destination, backendConnected]);
+
+  // Query CCH-EA route whenever graph is ready, departureSec changes, or traffic updates
+  useEffect(() => {
+    if (!origin || !destination || !backendConnected || graphReadySeq === 0) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
@@ -161,32 +200,22 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, departureSec, trafficSeq, backendConnected]);
+  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected]);
 
-  // Query 24h CCH-Profile & CCH-Interval whenever OD or traffic updates
+  // Refresh profile/interval after live traffic re-customization
   useEffect(() => {
-    if (!origin || !destination || !backendConnected) return;
+    if (!origin || !destination || !backendConnected || trafficSeq === 0) return;
     let cancelled = false;
     Promise.all([
       fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
       fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
-      fetchGraph(),
-      fetchStats(),
     ])
-      .then(([prof, iv, g, s]) => {
+      .then(([prof, iv]) => {
         if (cancelled) return;
         setProfileResult(prof);
         setIntervalResult(iv);
-        setGraphNodes(g.nodes);
-        setGraphArcs(g.arcs);
-        setEngineStats(s);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setProfileResult(null);
-          setIntervalResult(null);
-        }
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -281,7 +310,7 @@ export default function Home() {
       <RoutingMap
         theme={theme}
         nodes={graphNodes}
-        arcs={graphArcs}
+        arcs={[]}
         activePath={routeResult?.nodes ?? []}
         userLocation={userLocation}
         userLocationZoom={userLocationZoom}

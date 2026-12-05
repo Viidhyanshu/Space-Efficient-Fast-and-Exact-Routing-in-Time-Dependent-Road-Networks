@@ -180,6 +180,17 @@ HttpResponse handle_http_request(RoutingEngine& engine,
             return HttpResponse{200, "application/json", engine.interval_to_json(iv)};
         }
 
+        if (method == "POST" && path == "/api/graph/load") {
+            std::istringstream iss(body);
+            TimeDependentGraph loaded = load_graph_from_stream(iss);
+            if (loaded.num_nodes() == 0) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Empty graph\"}"};
+            }
+            engine.load_graph(std::move(loaded));
+            return HttpResponse{200, "application/json", engine.stats_json()};
+        }
+
         if (method == "POST" && path == "/api/traffic/update") {
             double arc_val = -1.0;
             double mult_val = -1.0;
@@ -235,15 +246,38 @@ bool HttpServer::serve(uint16_t port) {
         if (client_fd < 0) continue;
 
         std::string raw;
-        char buf[4096];
-        ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
-        if (n > 0) {
+        char buf[8192];
+        std::size_t header_end = std::string::npos;
+        while ((header_end = raw.find("\r\n\r\n")) == std::string::npos) {
+            ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
             raw.append(buf, static_cast<std::size_t>(n));
+            if (raw.size() > 65536) break;
         }
 
-        std::size_t header_end = raw.find("\r\n\r\n");
+        header_end = raw.find("\r\n\r\n");
         std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
         std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
+
+        // Parse Content-Length (case-insensitive) and read remaining body bytes
+        std::size_t content_length = 0;
+        {
+            std::string lower_hdr = header_block;
+            for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            std::size_t cl_pos = lower_hdr.find("content-length:");
+            if (cl_pos != std::string::npos) {
+                content_length = static_cast<std::size_t>(
+                    std::stoull(lower_hdr.substr(cl_pos + 15)));
+            }
+        }
+        while (body.size() < content_length) {
+            ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            body.append(buf, static_cast<std::size_t>(n));
+        }
+        if (content_length > 0 && body.size() > content_length) {
+            body.resize(content_length);
+        }
 
         std::istringstream hss(header_block);
         std::string method;

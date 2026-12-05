@@ -259,7 +259,7 @@ export default function RoutingMap({
           type: "circle",
           source: "network-nodes",
           paint: {
-            "circle-radius": ["match", ["get", "role"], "source", 8, "target", 8, 5],
+            "circle-radius": ["match", ["get", "role"], "source", 8, "target", 8, 0],
             "circle-color": [
               "match",
               ["get", "role"],
@@ -269,7 +269,7 @@ export default function RoutingMap({
               "#f43f5e",
               "#94a3b8",
             ],
-            "circle-stroke-width": 2,
+            "circle-stroke-width": ["match", ["get", "role"], "source", 2, "target", 2, 0],
             "circle-stroke-color": "#ffffff",
           },
         });

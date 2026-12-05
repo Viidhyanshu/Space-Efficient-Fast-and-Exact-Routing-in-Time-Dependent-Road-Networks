@@ -127,13 +127,18 @@ bool RoutingEngine::ensure_graph_covers(double src_lat, double src_lon,
     const double spacing = (span * 1.35) / 11.0;
 
     graph_ = generate_city_grid(12, 12, center_lat, center_lon, spacing);
+    load_graph(std::move(graph_));
+    return true;
+}
+
+void RoutingEngine::load_graph(TimeDependentGraph new_graph) {
+    graph_ = std::move(new_graph);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<NodeId> order = compute_inertial_nested_dissection_order(graph_);
     cch_ = CCHGraph::build(graph_, order);
     const auto t1 = std::chrono::steady_clock::now();
     phase1_time_ms_ = std::chrono::duration<double, std::milli>(t1 - t0).count();
     customization_stats_ = customize_cch(cch_, graph_, beta_, epsilon_);
-    return true;
 }
 
 void RoutingEngine::append_path_coords_json(std::string& out,
