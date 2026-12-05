@@ -52,6 +52,100 @@ function speedForHighway(hw?: string): number {
 
 const bboxCache = new Map<string, string>();
 
+interface OsrmRoute {
+  duration: number;
+  distance: number;
+  geometry: {
+    coordinates: [number, number][];
+  };
+}
+
+async function fetchOsrmCorridorGraph(
+  srcLat: number,
+  srcLon: number,
+  dstLat: number,
+  dstLon: number,
+  minStepMeters: number
+): Promise<string | null> {
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${srcLon},${srcLat};${dstLon},${dstLat}?alternatives=true&overview=full&geometries=geojson`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "RouteWise-CATCHUp/1.0", Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { code?: string; routes?: OsrmRoute[] };
+    if (data.code !== "Ok" || !data.routes || data.routes.length === 0) return null;
+
+    const nodes: { lat: number; lon: number }[] = [];
+    const coordToId = new Map<string, number>();
+    const getOrAdd = (lon: number, lat: number): number => {
+      const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
+      const existing = coordToId.get(key);
+      if (existing !== undefined) return existing;
+      const id = nodes.length;
+      nodes.push({ lat, lon });
+      coordToId.set(key, id);
+      return id;
+    };
+
+    const arcLines: string[] = [];
+    const seenArc = new Set<string>();
+
+    data.routes.forEach((route, rIdx) => {
+      const coords = route.geometry.coordinates;
+      if (coords.length < 2) return;
+      const avgSpeed = Math.max(8.0, route.distance / Math.max(1.0, route.duration));
+      const factor = rIdx === 0 ? 1.15 : 0.75; // Route 0 heavier rush-hour peak, alt route steadier
+
+      const decimated: [number, number][] = [coords[0]];
+      let last = coords[0];
+      for (let i = 1; i + 1 < coords.length; i++) {
+        if (haversineMeters(last[1], last[0], coords[i][1], coords[i][0]) >= minStepMeters) {
+          decimated.push(coords[i]);
+          last = coords[i];
+        }
+      }
+      decimated.push(coords[coords.length - 1]);
+
+      for (let i = 0; i + 1 < decimated.length; i++) {
+        const [lon1, lat1] = decimated[i];
+        const [lon2, lat2] = decimated[i + 1];
+        const u = getOrAdd(lon1, lat1);
+        const v = getOrAdd(lon2, lat2);
+        if (u === v) continue;
+
+        const dist = Math.max(5.0, haversineMeters(lat1, lon1, lat2, lon2));
+        const ff = dist / avgSpeed;
+        const d0 = ff.toFixed(2);
+        const dM = (ff * (1.0 + 0.65 * factor)).toFixed(2);
+        const dMid = (ff * 1.1).toFixed(2);
+        const dE = (ff * (1.0 + 0.85 * factor)).toFixed(2);
+        const prof = `5 0 ${d0} 30600 ${dM} 43200 ${dMid} 64800 ${dE} 79200 ${d0}`;
+
+        if (!seenArc.has(`${u}->${v}`)) {
+          seenArc.add(`${u}->${v}`);
+          arcLines.push(`${u} ${v} ${prof}`);
+        }
+        if (!seenArc.has(`${v}->${u}`)) {
+          seenArc.add(`${v}->${u}`);
+          arcLines.push(`${v} ${u} ${prof}`);
+        }
+      }
+    });
+
+    if (nodes.length < 2 || arcLines.length === 0) return null;
+    const lines = [`${nodes.length} ${arcLines.length}`];
+    for (let i = 0; i < nodes.length; i++) {
+      lines.push(`${i} ${nodes[i].lat.toFixed(6)} ${nodes[i].lon.toFixed(6)}`);
+    }
+    lines.push(...arcLines);
+    return lines.join("\n");
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const srcLat = Number(searchParams.get("srcLat"));
@@ -82,7 +176,10 @@ export async function GET(req: NextRequest) {
     ? "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary"
     : "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|unclassified|residential";
 
-  const cacheKey = `${south.toFixed(2)},${west.toFixed(2)},${north.toFixed(2)},${east.toFixed(2)}:${isWide}`;
+  const isIntercity = Math.max(spanLat, spanLon) > 0.45;
+  const cacheKey = isIntercity
+    ? `od:${srcLat.toFixed(3)},${srcLon.toFixed(3)}->${dstLat.toFixed(3)},${dstLon.toFixed(3)}`
+    : `${south.toFixed(2)},${west.toFixed(2)},${north.toFixed(2)},${east.toFixed(2)}:${isWide}`;
   const cachedPayload = bboxCache.get(cacheKey);
   if (cachedPayload) {
     const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
@@ -93,6 +190,24 @@ export async function GET(req: NextRequest) {
     if (loadRes.ok) {
       const stats = await loadRes.json();
       return NextResponse.json({ ok: true, cached: true, stats });
+    }
+  }
+
+  // For intercity/cross-country routes (> ~50 km), build real highway corridor graph via OSRM
+  if (isIntercity) {
+    const stepM = Math.max(spanLat, spanLon) > 2.0 ? 1500 : 400;
+    const osrmPayload = await fetchOsrmCorridorGraph(srcLat, srcLon, dstLat, dstLon, stepM);
+    if (osrmPayload) {
+      bboxCache.set(cacheKey, osrmPayload);
+      const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: osrmPayload,
+      });
+      if (loadRes.ok) {
+        const stats = await loadRes.json();
+        return NextResponse.json({ ok: true, source: "osrm-corridor", stats });
+      }
     }
   }
 
@@ -290,6 +405,19 @@ export async function GET(req: NextRequest) {
     const stats = await loadRes.json();
     return NextResponse.json({ ok: true, stats });
   } catch (err) {
+    const fallbackPayload = await fetchOsrmCorridorGraph(srcLat, srcLon, dstLat, dstLon, 150);
+    if (fallbackPayload) {
+      bboxCache.set(cacheKey, fallbackPayload);
+      const loadRes = await fetch(`${API_BASE}/api/graph/load`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: fallbackPayload,
+      });
+      if (loadRes.ok) {
+        const stats = await loadRes.json();
+        return NextResponse.json({ ok: true, source: "osrm-fallback", stats });
+      }
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "OSM fetch failed" },
       { status: 502 }
