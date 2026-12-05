@@ -37,6 +37,10 @@ public:
     // Evaluate f(tau) via binary search + linear interpolation with periodic wrap-around.
     Duration evaluate(Timestamp tau) const;
 
+    // Inverted arrival-time function: given arrival time alpha, return departure time tau
+    // such that tau + f(tau) == alpha (used in Algorithm 6: Combine, Section 2.4.2).
+    Timestamp departure_for_arrival(Timestamp arrival_time) const;
+
     // Check strict positivity (f(tau) > 0) and FIFO property across the entire period:
     // for all sigma <= tau, sigma + f(sigma) <= tau + f(tau) (Section 2.1).
     bool is_fifo() const;

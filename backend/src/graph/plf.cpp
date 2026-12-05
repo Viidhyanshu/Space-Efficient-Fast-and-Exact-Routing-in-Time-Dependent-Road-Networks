@@ -32,6 +32,46 @@ Duration interpolate(Timestamp t, Timestamp t1, Duration y1, Timestamp t2, Durat
     return y1 + ratio * (y2 - y1);
 }
 
+std::vector<Breakpoint> unroll_over_period(const TravelTimeProfile& prof) {
+    const Timestamp P = prof.period();
+    const auto& bps = prof.breakpoints();
+    std::vector<Breakpoint> out;
+    if (bps.empty()) {
+        return out;
+    }
+    out.reserve(bps.size() + 2);
+    if (bps.front().departure_time > EPS) {
+        out.push_back(Breakpoint{0.0, prof.evaluate(0.0)});
+    }
+    for (const auto& bp : bps) {
+        out.push_back(bp);
+    }
+    out.push_back(Breakpoint{P, out.front().travel_time});
+    return out;
+}
+
+void compact_collinear(std::vector<Breakpoint>& pts) {
+    if (pts.size() < 3) return;
+    std::vector<Breakpoint> compact;
+    compact.reserve(pts.size());
+    for (const auto& bp : pts) {
+        while (compact.size() >= 2) {
+            const auto& p0 = compact[compact.size() - 2];
+            const auto& p1 = compact[compact.size() - 1];
+            const Duration interp =
+                interpolate(p1.departure_time, p0.departure_time, p0.travel_time,
+                            bp.departure_time, bp.travel_time);
+            if (std::abs(interp - p1.travel_time) <= 1e-7) {
+                compact.pop_back();
+            } else {
+                break;
+            }
+        }
+        compact.push_back(bp);
+    }
+    pts = std::move(compact);
+}
+
 } // namespace
 
 TravelTimeProfile::TravelTimeProfile(std::vector<Breakpoint> breakpoints, Timestamp period)
@@ -118,6 +158,52 @@ Duration TravelTimeProfile::evaluate(Timestamp tau) const {
     const auto& p2 = *it;
     return interpolate(norm_t, p1.departure_time, p1.travel_time,
                        p2.departure_time, p2.travel_time);
+}
+
+Timestamp TravelTimeProfile::departure_for_arrival(Timestamp arrival_time) const {
+    if (breakpoints_.empty()) {
+        return INF_TIME;
+    }
+    if (breakpoints_.size() == 1) {
+        return arrival_time - breakpoints_.front().travel_time;
+    }
+
+    const auto f_unrolled = unroll_over_period(*this);
+    const Timestamp a0 = f_unrolled.front().departure_time + f_unrolled.front().travel_time;
+
+    // Shift arrival_time by integer multiples of period_ into [a0, a0 + period_)
+    const double k = std::floor((arrival_time - a0) / period_);
+    Timestamp norm_arr = arrival_time - k * period_;
+    if (norm_arr < a0 - EPS) {
+        norm_arr += period_;
+    }
+
+    // Binary search for segment [i, i+1] whose arrival interval brackets norm_arr
+    size_t lo = 0;
+    size_t hi = f_unrolled.size() - 2;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        const Timestamp a_mid_end =
+            f_unrolled[mid + 1].departure_time + f_unrolled[mid + 1].travel_time;
+        if (a_mid_end + EPS < norm_arr) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+
+    const Timestamp t1 = f_unrolled[lo].departure_time;
+    const Timestamp a1 = t1 + f_unrolled[lo].travel_time;
+    const Timestamp t2 = f_unrolled[lo + 1].departure_time;
+    const Timestamp a2 = t2 + f_unrolled[lo + 1].travel_time;
+
+    Timestamp norm_dep = t1;
+    if (a2 - a1 > EPS) {
+        const double ratio = std::clamp((norm_arr - a1) / (a2 - a1), 0.0, 1.0);
+        norm_dep = t1 + ratio * (t2 - t1);
+    }
+
+    return norm_dep + k * period_;
 }
 
 bool TravelTimeProfile::is_fifo() const {
@@ -322,50 +408,6 @@ TravelTimeProfile TravelTimeProfile::link(const TravelTimeProfile& g, const Trav
 
     return TravelTimeProfile(std::move(result), P);
 }
-
-namespace {
-
-std::vector<Breakpoint> unroll_over_period(const TravelTimeProfile& prof) {
-    const Timestamp P = prof.period();
-    const auto& bps = prof.breakpoints();
-    std::vector<Breakpoint> out;
-    if (bps.empty()) {
-        return out;
-    }
-    out.reserve(bps.size() + 2);
-    if (bps.front().departure_time > EPS) {
-        out.push_back(Breakpoint{0.0, prof.evaluate(0.0)});
-    }
-    for (const auto& bp : bps) {
-        out.push_back(bp);
-    }
-    out.push_back(Breakpoint{P, out.front().travel_time});
-    return out;
-}
-
-void compact_collinear(std::vector<Breakpoint>& pts) {
-    if (pts.size() < 3) return;
-    std::vector<Breakpoint> compact;
-    compact.reserve(pts.size());
-    for (const auto& bp : pts) {
-        while (compact.size() >= 2) {
-            const auto& p0 = compact[compact.size() - 2];
-            const auto& p1 = compact[compact.size() - 1];
-            const Duration interp =
-                interpolate(p1.departure_time, p0.departure_time, p0.travel_time,
-                            bp.departure_time, bp.travel_time);
-            if (std::abs(interp - p1.travel_time) <= 1e-7) {
-                compact.pop_back();
-            } else {
-                break;
-            }
-        }
-        compact.push_back(bp);
-    }
-    pts = std::move(compact);
-}
-
-} // namespace
 
 MergeResult TravelTimeProfile::merge(const TravelTimeProfile& f,
                                      const TravelTimeProfile& g) {
