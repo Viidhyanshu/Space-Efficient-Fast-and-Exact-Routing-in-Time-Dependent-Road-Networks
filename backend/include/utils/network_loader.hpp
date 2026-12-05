@@ -1,0 +1,41 @@
+#pragma once
+
+#include "graph/plf.hpp"
+#include "graph/td_graph.hpp"
+#include "utils/types.hpp"
+#include <cstdint>
+#include <istream>
+#include <string>
+
+namespace catchup {
+
+// Great-circle distance in meters between two WGS-84 coordinates.
+double haversine_meters(double lat1, double lon1, double lat2, double lon2);
+
+// Generate a realistic 24h FIFO-compliant rush-hour TravelTimeProfile with morning (~08:30)
+// and evening (~18:00) congestion peaks.
+TravelTimeProfile generate_rush_hour_profile(Duration free_flow_sec,
+                                             double morning_severity = 0.6,
+                                             double evening_severity = 0.8,
+                                             std::size_t samples = 24);
+
+// Generate a synthetic city road network (rows x cols grid with arterial corridors and
+// deterministic rush-hour congestion) centered around (center_lat, center_lon).
+TimeDependentGraph generate_city_grid(int rows,
+                                      int cols,
+                                      double center_lat = 28.6139,
+                                      double center_lon = 77.2090,
+                                      double spacing_deg = 0.005,
+                                      uint32_t seed = 42);
+
+// Load a TimeDependentGraph from a text stream:
+//   N M
+//   <node_id> <lat> <lon>   (N lines)
+//   <from> <to> <k> <t0> <d0> ... <t_{k-1}> <d_{k-1}>   (M lines)
+TimeDependentGraph load_graph_from_stream(std::istream& in);
+TimeDependentGraph load_graph_from_file(const std::string& path);
+
+// Snap a (lat, lon) coordinate to the nearest node in `graph`.
+NodeId find_nearest_node(const TimeDependentGraph& graph, double lat, double lon);
+
+} // namespace catchup
