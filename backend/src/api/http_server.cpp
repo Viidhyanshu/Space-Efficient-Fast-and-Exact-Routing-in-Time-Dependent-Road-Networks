@@ -1,0 +1,253 @@
+#include "api/http_server.hpp"
+#include "utils/network_loader.hpp"
+#include <arpa/inet.h>
+#include <cctype>
+#include <cstring>
+#include <iostream>
+#include <netinet/in.h>
+#include <sstream>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <unordered_map>
+
+namespace catchup {
+
+namespace {
+
+std::unordered_map<std::string, std::string> parse_query_params(const std::string& query) {
+    std::unordered_map<std::string, std::string> params;
+    std::size_t pos = 0;
+    while (pos < query.size()) {
+        std::size_t amp = query.find('&', pos);
+        std::string pair = (amp == std::string::npos)
+                               ? query.substr(pos)
+                               : query.substr(pos, amp - pos);
+        std::size_t eq = pair.find('=');
+        if (eq != std::string::npos) {
+            params[pair.substr(0, eq)] = pair.substr(eq + 1);
+        }
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return params;
+}
+
+bool resolve_od(const RoutingEngine& engine,
+                const std::unordered_map<std::string, std::string>& params,
+                NodeId& src,
+                NodeId& dst) {
+    auto it_s = params.find("src");
+    auto it_t = params.find("dst");
+    if (it_s != params.end() && it_t != params.end()) {
+        src = static_cast<NodeId>(std::stoul(it_s->second));
+        dst = static_cast<NodeId>(std::stoul(it_t->second));
+        return true;
+    }
+
+    auto it_slat = params.find("src_lat");
+    auto it_slon = params.find("src_lon");
+    auto it_dlat = params.find("dst_lat");
+    auto it_dlon = params.find("dst_lon");
+    if (it_slat != params.end() && it_slon != params.end() &&
+        it_dlat != params.end() && it_dlon != params.end()) {
+        src = find_nearest_node(engine.graph(),
+                                std::stod(it_slat->second),
+                                std::stod(it_slon->second));
+        dst = find_nearest_node(engine.graph(),
+                                std::stod(it_dlat->second),
+                                std::stod(it_dlon->second));
+        return src != INVALID_NODE && dst != INVALID_NODE;
+    }
+    return false;
+}
+
+std::string status_text(int code) {
+    switch (code) {
+        case 200: return "OK";
+        case 204: return "No Content";
+        case 400: return "Bad Request";
+        case 404: return "Not Found";
+        default: return "Internal Server Error";
+    }
+}
+
+bool extract_json_number(const std::string& json, const std::string& key, double& out) {
+    const std::string pattern = "\"" + key + "\"";
+    std::size_t pos = json.find(pattern);
+    if (pos == std::string::npos) return false;
+    pos = json.find(':', pos + pattern.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) {
+        ++pos;
+    }
+    if (pos >= json.size()) return false;
+    out = std::stod(json.substr(pos));
+    return true;
+}
+
+} // namespace
+
+HttpResponse handle_http_request(RoutingEngine& engine,
+                                 const std::string& method,
+                                 const std::string& target_url,
+                                 const std::string& body) {
+    if (method == "OPTIONS") {
+        return HttpResponse{204, "text/plain", ""};
+    }
+
+    std::string path = target_url;
+    std::string query;
+    std::size_t qpos = target_url.find('?');
+    if (qpos != std::string::npos) {
+        path = target_url.substr(0, qpos);
+        query = target_url.substr(qpos + 1);
+    }
+    auto params = parse_query_params(query);
+
+    try {
+        if (method == "GET" && path == "/api/health") {
+            return HttpResponse{200, "application/json",
+                                "{\"status\":\"ok\",\"engine\":\"CATCHUp\"}"};
+        }
+
+        if (method == "GET" && path == "/api/stats") {
+            return HttpResponse{200, "application/json", engine.stats_json()};
+        }
+
+        if (method == "GET" && path == "/api/route") {
+            NodeId src = INVALID_NODE;
+            NodeId dst = INVALID_NODE;
+            if (!resolve_od(engine, params, src, dst)) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+            }
+            Timestamp dep = params.count("dep") ? std::stod(params["dep"]) : 28800.0;
+            bool compare = !params.count("compare") || params["compare"] != "0";
+
+            auto ea = engine.query_ea(src, dst, dep);
+            if (compare) {
+                auto base = engine.query_dijkstra_baseline(src, dst, dep);
+                return HttpResponse{200, "application/json", engine.ea_to_json(ea, &base)};
+            }
+            return HttpResponse{200, "application/json", engine.ea_to_json(ea)};
+        }
+
+        if (method == "GET" && path == "/api/profile") {
+            NodeId src = INVALID_NODE;
+            NodeId dst = INVALID_NODE;
+            if (!resolve_od(engine, params, src, dst)) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+            }
+            auto prof = engine.query_profile(src, dst);
+            return HttpResponse{200, "application/json", engine.profile_to_json(prof)};
+        }
+
+        if (method == "GET" && path == "/api/interval") {
+            NodeId src = INVALID_NODE;
+            NodeId dst = INVALID_NODE;
+            if (!resolve_od(engine, params, src, dst)) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+            }
+            Timestamp start = params.count("start") ? std::stod(params["start"]) : 25200.0;
+            Timestamp end = params.count("end") ? std::stod(params["end"]) : 36000.0;
+            auto iv = engine.query_interval(src, dst, start, end);
+            return HttpResponse{200, "application/json", engine.interval_to_json(iv)};
+        }
+
+        if (method == "POST" && path == "/api/traffic/update") {
+            double arc_val = -1.0;
+            double mult_val = -1.0;
+            if (params.count("arc") && params.count("multiplier")) {
+                arc_val = std::stod(params["arc"]);
+                mult_val = std::stod(params["multiplier"]);
+            } else {
+                extract_json_number(body, "arc", arc_val);
+                extract_json_number(body, "multiplier", mult_val);
+            }
+            if (arc_val < 0.0 || mult_val <= 0.0) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Invalid arc or multiplier\"}"};
+            }
+            engine.apply_congestion_multiplier(static_cast<ArcId>(arc_val), mult_val);
+            return HttpResponse{200, "application/json", engine.stats_json()};
+        }
+    } catch (const std::exception& ex) {
+        return HttpResponse{400, "application/json",
+                            std::string("{\"error\":\"") + ex.what() + "\"}"};
+    }
+
+    return HttpResponse{404, "application/json", "{\"error\":\"Not found\"}"};
+}
+
+HttpServer::HttpServer(RoutingEngine& engine) : engine_(engine) {}
+
+bool HttpServer::serve(uint16_t port) {
+    int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (server_fd < 0) return false;
+
+    int opt = 1;
+    ::setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons(port);
+
+    if (::bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        ::close(server_fd);
+        return false;
+    }
+    if (::listen(server_fd, 64) < 0) {
+        ::close(server_fd);
+        return false;
+    }
+
+    std::cout << "RouteWise CATCHUp server listening on http://localhost:" << port << "\n";
+
+    while (true) {
+        int client_fd = ::accept(server_fd, nullptr, nullptr);
+        if (client_fd < 0) continue;
+
+        std::string raw;
+        char buf[4096];
+        ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+        if (n > 0) {
+            raw.append(buf, static_cast<std::size_t>(n));
+        }
+
+        std::size_t header_end = raw.find("\r\n\r\n");
+        std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
+        std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
+
+        std::istringstream hss(header_block);
+        std::string method;
+        std::string target_url;
+        std::string version;
+        hss >> method >> target_url >> version;
+
+        HttpResponse resp = handle_http_request(engine_, method, target_url, body);
+
+        std::ostringstream out;
+        out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"
+            << "Content-Type: " << resp.content_type << "\r\n"
+            << "Content-Length: " << resp.body.size() << "\r\n"
+            << "Access-Control-Allow-Origin: *\r\n"
+            << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+            << "Access-Control-Allow-Headers: Content-Type\r\n"
+            << "Connection: close\r\n\r\n"
+            << resp.body;
+
+        const std::string wire = out.str();
+        ::send(client_fd, wire.data(), wire.size(), 0);
+        ::close(client_fd);
+    }
+
+    ::close(server_fd);
+    return true;
+}
+
+} // namespace catchup
