@@ -73,6 +73,18 @@ std::vector<NodeId> build_node_path(const TimeDependentGraph& graph,
     return path;
 }
 
+TravelTimeProfile merge_profiles_divide_and_conquer(std::vector<TravelTimeProfile>& profiles,
+                                                   std::size_t lo,
+                                                   std::size_t hi) {
+    if (lo + 1 == hi) {
+        return std::move(profiles[lo]);
+    }
+    std::size_t mid = lo + (hi - lo) / 2;
+    TravelTimeProfile left = merge_profiles_divide_and_conquer(profiles, lo, mid);
+    TravelTimeProfile right = merge_profiles_divide_and_conquer(profiles, mid, hi);
+    return TravelTimeProfile::merge(left, right).merged;
+}
+
 } // namespace
 
 Duration cch_eval(const CCHGraph& cch,
@@ -147,6 +159,69 @@ UnpackResult cch_unpack_path(const CCHGraph& cch,
     res.travel_time = total;
     res.path = build_node_path(graph, res.orig_arcs);
     return res;
+}
+
+const TravelTimeProfile& cch_reconstruct_profile(const CCHGraph& cch,
+                                                 const TimeDependentGraph& graph,
+                                                 ArcId arc_id,
+                                                 ProfileCache& cache) {
+    auto it = cache.find(arc_id);
+    if (it != cache.end()) {
+        return it->second;
+    }
+
+    if (arc_id == INVALID_ARC || arc_id >= cch.num_arcs()) {
+        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+    }
+
+    const CCHArc& arc = cch.arc(arc_id);
+    if (arc.expansions.empty()) {
+        if (arc.orig_arc != INVALID_ARC) {
+            return cache.emplace(arc_id, graph.arc(arc.orig_arc).profile).first->second;
+        }
+        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+    }
+
+    // Deduplicate (first_arc, second_arc) pairs across periodic intervals
+    std::vector<std::pair<ArcId, ArcId>> unique_pairs;
+    unique_pairs.reserve(arc.expansions.size());
+    for (const auto& exp : arc.expansions) {
+        std::pair<ArcId, ArcId> key{exp.first_arc, exp.second_arc};
+        if (std::find(unique_pairs.begin(), unique_pairs.end(), key) == unique_pairs.end()) {
+            unique_pairs.push_back(key);
+        }
+    }
+
+    std::vector<TravelTimeProfile> candidates;
+    candidates.reserve(unique_pairs.size());
+    for (const auto& [a1, a2] : unique_pairs) {
+        if (a2 == INVALID_ARC) {
+            if (a1 != INVALID_ARC) {
+                candidates.push_back(graph.arc(a1).profile);
+            }
+        } else {
+            const TravelTimeProfile& f1 = cch_reconstruct_profile(cch, graph, a1, cache);
+            const TravelTimeProfile& f2 = cch_reconstruct_profile(cch, graph, a2, cache);
+            if (!f1.empty() && !f2.empty()) {
+                candidates.push_back(TravelTimeProfile::link(f2, f1));
+            }
+        }
+    }
+
+    if (candidates.empty()) {
+        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+    }
+
+    TravelTimeProfile reconstructed =
+        merge_profiles_divide_and_conquer(candidates, 0, candidates.size());
+    return cache.emplace(arc_id, std::move(reconstructed)).first->second;
+}
+
+TravelTimeProfile cch_reconstruct_profile(const CCHGraph& cch,
+                                          const TimeDependentGraph& graph,
+                                          ArcId arc_id) {
+    ProfileCache cache;
+    return cch_reconstruct_profile(cch, graph, arc_id, cache);
 }
 
 } // namespace catchup
