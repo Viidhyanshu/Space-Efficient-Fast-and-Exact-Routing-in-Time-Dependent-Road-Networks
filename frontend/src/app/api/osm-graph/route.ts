@@ -80,24 +80,46 @@ export async function GET(req: NextRequest) {
     ? "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary"
     : "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|unclassified|residential";
 
-  const query = `[out:json][timeout:15];(way["highway"~"${highwayRegex}"](${south},${west},${north},${east});>;);out body;`;
+  const query = `[out:json][timeout:12];(way["highway"~"${highwayRegex}"](${south},${west},${north},${east});>;);out body;`;
+
+  const overpassEndpoints = [
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+  ];
 
   try {
-    const ovRes = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `data=${encodeURIComponent(query)}`,
-    });
+    let data: { elements?: OverpassElement[] } | null = null;
+    for (const endpoint of overpassEndpoints) {
+      try {
+        const ovRes = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": "RouteWise-CATCHUp/1.0",
+            Accept: "application/json",
+          },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!ovRes.ok) continue;
+        const text = await ovRes.text();
+        if (!text.trim().startsWith("{")) continue;
+        data = JSON.parse(text) as { elements?: OverpassElement[] };
+        if (data.elements && data.elements.length > 0) break;
+      } catch {
+        // Try next Overpass mirror
+      }
+    }
 
-    if (!ovRes.ok) {
+    if (!data || !data.elements) {
       return NextResponse.json(
-        { error: `Overpass returned ${ovRes.status}` },
+        { error: "All Overpass mirrors failed or timed out" },
         { status: 502 }
       );
     }
 
-    const data = (await ovRes.json()) as { elements?: OverpassElement[] };
-    const elements = data.elements ?? [];
+    const elements = data.elements;
 
     const osmNodes = new Map<number, { lat: number; lon: number }>();
     const ways: OverpassWay[] = [];
