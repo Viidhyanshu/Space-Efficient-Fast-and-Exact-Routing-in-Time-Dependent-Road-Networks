@@ -1,0 +1,51 @@
+#pragma once
+
+#include "utils/types.hpp"
+#include <cstddef>
+#include <vector>
+
+namespace catchup {
+
+// Breakpoint (departure_time, travel_time) in a periodic piecewise linear function.
+// 16 bytes in memory (2 x 64-bit IEEE-754 doubles), matching Section 3.3.1 (Fig. 10).
+struct Breakpoint {
+    Timestamp departure_time = 0.0;
+    Duration travel_time = 0.0;
+};
+
+static_assert(sizeof(Breakpoint) == 16, "Breakpoint must be 16 bytes");
+
+// Periodic piecewise linear travel time function f : R -> R>0 (Section 2.1).
+class TravelTimeProfile {
+public:
+    TravelTimeProfile() = default;
+    explicit TravelTimeProfile(std::vector<Breakpoint> breakpoints,
+                               Timestamp period = DEFAULT_PERIOD);
+
+    // Construct a constant (time-independent) travel time function.
+    static TravelTimeProfile constant(Duration travel_time,
+                                      Timestamp period = DEFAULT_PERIOD);
+
+    // Evaluate f(tau) via binary search + linear interpolation with periodic wrap-around.
+    Duration evaluate(Timestamp tau) const;
+
+    // Complexity |f| = number of breakpoints (Section 2.1).
+    size_t complexity() const { return breakpoints_.size(); }
+    bool empty() const { return breakpoints_.empty(); }
+    bool is_constant() const { return breakpoints_.size() <= 1; }
+
+    Duration min_travel_time() const { return min_tt_; }
+    Duration max_travel_time() const { return max_tt_; }
+    Timestamp period() const { return period_; }
+    const std::vector<Breakpoint>& breakpoints() const { return breakpoints_; }
+
+private:
+    std::vector<Breakpoint> breakpoints_;
+    Timestamp period_ = DEFAULT_PERIOD;
+    Duration min_tt_ = 0.0;
+    Duration max_tt_ = 0.0;
+
+    void normalize_and_compute_bounds();
+};
+
+} // namespace catchup

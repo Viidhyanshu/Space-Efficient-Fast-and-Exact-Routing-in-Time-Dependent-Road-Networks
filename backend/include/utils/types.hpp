@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -22,7 +23,7 @@ inline constexpr double EPS = 1e-9;
 
 // Default customization approximation parameters from Section 3.3.1:
 // threshold beta = 1000 breakpoints, max error epsilon = 1.0 s
-inline constexpr size_t DEFAULT_APPROX_THRESHOLD_BETA = 1000;
+inline constexpr std::size_t DEFAULT_APPROX_THRESHOLD_BETA = 1000;
 inline constexpr Duration DEFAULT_APPROX_EPSILON = 1.0;
 
 } // namespace catchup
