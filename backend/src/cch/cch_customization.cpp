@@ -1,5 +1,9 @@
 #include "cch/cch_customization.hpp"
+#include "cch/cch_ops.hpp"
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <utility>
 
 namespace catchup {
 
@@ -45,6 +49,98 @@ bool has_any_second(const std::vector<DominanceInterval>& intervals) {
         if (iv.take_second) return true;
     }
     return false;
+}
+
+using ArcPair = std::pair<ArcId, ArcId>;
+
+struct IntervalPair {
+    Timestamp start = 0.0;
+    Timestamp end = 0.0;
+    ArcPair pair{INVALID_ARC, INVALID_ARC};
+};
+
+std::vector<IntervalPair> overlay_intervals(const std::vector<IntervalPair>& current,
+                                            const std::vector<DominanceInterval>& incoming,
+                                            const ArcPair& incoming_pair) {
+    std::vector<IntervalPair> out;
+    std::size_t i = 0;
+    std::size_t j = 0;
+    Timestamp t = 0.0;
+
+    while (i < current.size() && j < incoming.size()) {
+        const Timestamp next_t = std::min(current[i].end, incoming[j].end);
+        if (next_t > t + EPS) {
+            const ArcPair& chosen = incoming[j].take_second ? incoming_pair : current[i].pair;
+            if (!out.empty() && out.back().pair == chosen &&
+                std::abs(out.back().end - t) <= EPS) {
+                out.back().end = next_t;
+            } else {
+                out.push_back(IntervalPair{t, next_t, chosen});
+            }
+        }
+        t = next_t;
+        if (current[i].end <= t + EPS) ++i;
+        if (incoming[j].end <= t + EPS) ++j;
+    }
+    return out;
+}
+
+TravelTimeProfile get_exact_arc_profile(const CCHGraph& cch,
+                                        const TimeDependentGraph& graph,
+                                        const std::vector<ArcWorkingState>& states,
+                                        ArcId arc_id) {
+    if (states[arc_id].exact) {
+        return states[arc_id].lower;
+    }
+    return cch_reconstruct_profile(cch, graph, arc_id);
+}
+
+void finalize_arc_expansions(CCHGraph& cch,
+                             const TimeDependentGraph& graph,
+                             const std::vector<ArcWorkingState>& states,
+                             ArcId arc_id,
+                             const std::vector<ArcPair>& candidates) {
+    if (candidates.empty()) return;
+
+    CCHArc& cch_arc = cch.arc(arc_id);
+    const ArcWorkingState& st = states[arc_id];
+    cch_arc.min_tt = st.min_tt;
+    cch_arc.max_tt = st.max_tt;
+    cch_arc.approx_lower = st.lower;
+    cch_arc.approx_upper = st.upper_or_lower();
+    cch_arc.expansions.clear();
+
+    if (candidates.size() == 1) {
+        const auto& p = candidates[0];
+        cch_arc.expansions.push_back(Expansion{p.first, p.second, 0.0});
+        return;
+    }
+
+    auto build_candidate_profile = [&](const ArcPair& p) -> TravelTimeProfile {
+        if (p.second == INVALID_ARC) {
+            return graph.arc(p.first).profile;
+        }
+        TravelTimeProfile f1 = get_exact_arc_profile(cch, graph, states, p.first);
+        TravelTimeProfile f2 = get_exact_arc_profile(cch, graph, states, p.second);
+        return TravelTimeProfile::link(f2, f1);
+    };
+
+    TravelTimeProfile cur_profile = build_candidate_profile(candidates[0]);
+    std::vector<IntervalPair> intervals = {{0.0, cur_profile.period(), candidates[0]}};
+
+    for (std::size_t i = 1; i < candidates.size(); ++i) {
+        TravelTimeProfile cand_prof = build_candidate_profile(candidates[i]);
+        auto merged = TravelTimeProfile::merge(cur_profile, cand_prof);
+        if (has_any_second(merged.intervals)) {
+            intervals = overlay_intervals(intervals, merged.intervals, candidates[i]);
+            cur_profile = std::move(merged.merged);
+        }
+    }
+
+    cch_arc.expansions.reserve(intervals.size());
+    for (const auto& iv : intervals) {
+        cch_arc.expansions.push_back(Expansion{iv.pair.first, iv.pair.second, iv.start});
+    }
 }
 
 } // namespace
@@ -127,6 +223,72 @@ bool lower_triangle_relax(ArcWorkingState& target,
     refresh_scalar_bounds(target);
     maybe_approximate(target, beta, epsilon);
     return true;
+}
+
+CustomizationStats customize_cch(CCHGraph& cch,
+                                 const TimeDependentGraph& graph,
+                                 std::size_t beta,
+                                 Duration epsilon) {
+    const auto t0 = std::chrono::steady_clock::now();
+    CustomizationStats stats;
+
+    const std::size_t num_arcs = cch.num_arcs();
+    std::vector<ArcWorkingState> states(num_arcs);
+
+    // Process edges bottom-up in contraction order:
+    // for each node u by increasing rank, process all upward arcs (u -> v) (i.e. edge e = {u, v}).
+    for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
+        const NodeId u = cch.node_at_rank(r);
+        for (ArcId up_uv : cch.up_out_arcs(u)) {
+            const std::size_t edge_id = CCHGraph::edge_of(up_uv);
+            const ArcId down_vu = CCHGraph::down_arc(edge_id);
+
+            std::vector<ArcPair> up_cands;
+            std::vector<ArcPair> down_cands;
+
+            if (cch.arc(up_uv).orig_arc != INVALID_ARC) {
+                ArcId orig = cch.arc(up_uv).orig_arc;
+                states[up_uv] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
+                up_cands.emplace_back(orig, INVALID_ARC);
+            }
+            if (cch.arc(down_vu).orig_arc != INVALID_ARC) {
+                ArcId orig = cch.arc(down_vu).orig_arc;
+                states[down_vu] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
+                down_cands.emplace_back(orig, INVALID_ARC);
+            }
+
+            const auto tris = cch.lower_triangles(edge_id);
+            for (const auto& tri : tris) {
+                ++stats.triangles_evaluated;
+                if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
+                                         beta, epsilon)) {
+                    up_cands.emplace_back(tri.down_uw, tri.up_wv);
+                    ++stats.triangles_relaxed;
+                }
+                ++stats.triangles_evaluated;
+                if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
+                                         beta, epsilon)) {
+                    down_cands.emplace_back(tri.down_vw, tri.up_wu);
+                    ++stats.triangles_relaxed;
+                }
+            }
+
+            if (states[up_uv].relevant) {
+                finalize_arc_expansions(cch, graph, states, up_uv, up_cands);
+                ++stats.relevant_arcs;
+                stats.total_expansions += cch.arc(up_uv).expansions.size();
+            }
+            if (states[down_vu].relevant) {
+                finalize_arc_expansions(cch, graph, states, down_vu, down_cands);
+                ++stats.relevant_arcs;
+                stats.total_expansions += cch.arc(down_vu).expansions.size();
+            }
+        }
+    }
+
+    const auto t1 = std::chrono::steady_clock::now();
+    stats.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    return stats;
 }
 
 } // namespace catchup

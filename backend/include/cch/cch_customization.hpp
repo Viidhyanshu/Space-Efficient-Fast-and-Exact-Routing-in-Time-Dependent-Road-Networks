@@ -41,4 +41,20 @@ bool lower_triangle_relax(ArcWorkingState& target,
                           std::size_t beta = DEFAULT_APPROX_THRESHOLD_BETA,
                           Duration epsilon = DEFAULT_APPROX_EPSILON);
 
+struct CustomizationStats {
+    std::size_t relevant_arcs = 0;
+    std::size_t total_expansions = 0;
+    std::size_t triangles_evaluated = 0;
+    std::size_t triangles_relaxed = 0;
+    double elapsed_ms = 0.0;
+};
+
+// Phase 2: Full CCH Customization (Section 3.3.1).
+// Processes CCH edges bottom-up in contraction order, running Algorithm 1 (LowerTriangleRelax)
+// on all lower triangles and populating min_tt, max_tt, approx_lower, approx_upper, and expansions.
+CustomizationStats customize_cch(CCHGraph& cch,
+                                 const TimeDependentGraph& graph,
+                                 std::size_t beta = DEFAULT_APPROX_THRESHOLD_BETA,
+                                 Duration epsilon = DEFAULT_APPROX_EPSILON);
+
 } // namespace catchup
