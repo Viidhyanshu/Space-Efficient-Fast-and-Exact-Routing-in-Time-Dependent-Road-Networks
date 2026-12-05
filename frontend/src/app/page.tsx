@@ -9,8 +9,21 @@ import { ZoomControls } from "@/components/ZoomControls";
 import { CompassButton } from "@/components/CompassButton";
 import { SearchBar } from "@/components/SearchBar";
 import { DirectionsPanel, type LocationPoint } from "@/components/DirectionsPanel";
+import { CatchupPanel } from "@/components/CatchupPanel";
 import { getCurrentLocation } from "@/lib/geolocation";
-import type { LatLon } from "@/types/routing";
+import {
+  fetchGraph,
+  fetchInterval,
+  fetchProfile,
+  fetchRoute,
+  fetchStats,
+  updateTraffic,
+  type EngineStats,
+  type IntervalResponse,
+  type ProfileResponse,
+  type RouteResponse,
+} from "@/lib/catchupApi";
+import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
 
 const LAST_LOC_KEY = "routewise_last_location";
 
@@ -42,6 +55,17 @@ export default function Home() {
   const [bearing, setBearing] = useState<number>(0);
   const [userLocationZoom, setUserLocationZoom] = useState<number>(14);
   const [userLocationSeq, setUserLocationSeq] = useState<number>(0);
+
+  const [graphNodes, setGraphNodes] = useState<RoadNode[]>([]);
+  const [graphArcs, setGraphArcs] = useState<RoadArc[]>([]);
+  const [engineStats, setEngineStats] = useState<EngineStats | null>(null);
+  const [backendConnected, setBackendConnected] = useState(false);
+  const [departureSec, setDepartureSec] = useState<number>(28800);
+  const [routeResult, setRouteResult] = useState<RouteResponse | null>(null);
+  const [profileResult, setProfileResult] = useState<ProfileResponse | null>(null);
+  const [intervalResult, setIntervalResult] = useState<IntervalResponse | null>(null);
+  const [routingLoading, setRoutingLoading] = useState(false);
+  const [trafficSeq, setTrafficSeq] = useState(0);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -97,6 +121,83 @@ export default function Home() {
     setOrigin(destination);
     setDestination(origin);
   }, [origin, destination]);
+
+  // Load road network and engine stats from C++20 CATCHUp backend
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([fetchStats(), fetchGraph()])
+      .then(([s, g]) => {
+        if (cancelled) return;
+        setEngineStats(s);
+        setGraphNodes(g.nodes);
+        setGraphArcs(g.arcs);
+        setBackendConnected(true);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendConnected(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Query CCH-EA route whenever origin, destination, departureSec, or traffic updates
+  useEffect(() => {
+    if (!origin || !destination || !backendConnected) return;
+    let cancelled = false;
+    setRoutingLoading(true);
+    fetchRoute(origin.lat, origin.lon, destination.lat, destination.lon, departureSec)
+      .then((res) => {
+        if (!cancelled) setRouteResult(res);
+      })
+      .catch(() => {
+        if (!cancelled) setRouteResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setRoutingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [origin, destination, departureSec, trafficSeq, backendConnected]);
+
+  // Query 24h CCH-Profile & CCH-Interval whenever OD or traffic updates
+  useEffect(() => {
+    if (!origin || !destination || !backendConnected) return;
+    let cancelled = false;
+    Promise.all([
+      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
+      fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
+    ])
+      .then(([prof, iv]) => {
+        if (cancelled) return;
+        setProfileResult(prof);
+        setIntervalResult(iv);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProfileResult(null);
+          setIntervalResult(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [origin, destination, trafficSeq, backendConnected]);
+
+  const handleSimulateTraffic = useCallback(() => {
+    if (!routeResult || routeResult.nodes.length < 2) return;
+    const u = routeResult.nodes[0];
+    const v = routeResult.nodes[1];
+    const arc = graphArcs.find((a) => a.from === u && a.to === v);
+    if (!arc) return;
+    updateTraffic(arc.id, 3.0)
+      .then((newStats) => {
+        setEngineStats(newStats);
+        setTrafficSeq((s) => s + 1);
+      })
+      .catch(() => {});
+  }, [routeResult, graphArcs]);
 
   const handleMapClick = useCallback(
     (coords: LatLon) => {
@@ -157,8 +258,24 @@ export default function Home() {
         />
       </div>
 
+      <CatchupPanel
+        theme={theme}
+        stats={engineStats}
+        route={routeResult}
+        profile={profileResult}
+        interval={intervalResult}
+        departureSec={departureSec}
+        onChangeDepartureSec={setDepartureSec}
+        onSimulateTraffic={handleSimulateTraffic}
+        backendConnected={backendConnected}
+        loading={routingLoading}
+      />
+
       <RoutingMap
         theme={theme}
+        nodes={graphNodes}
+        arcs={graphArcs}
+        activePath={routeResult?.nodes ?? []}
         userLocation={userLocation}
         userLocationZoom={userLocationZoom}
         userLocationSeq={userLocationSeq}

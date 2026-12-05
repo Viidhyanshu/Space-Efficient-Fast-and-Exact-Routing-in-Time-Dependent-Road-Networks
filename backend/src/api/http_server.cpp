@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <cctype>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <netinet/in.h>
 #include <sstream>
@@ -114,6 +115,26 @@ HttpResponse handle_http_request(RoutingEngine& engine,
 
         if (method == "GET" && path == "/api/stats") {
             return HttpResponse{200, "application/json", engine.stats_json()};
+        }
+
+        if (method == "GET" && path == "/api/graph") {
+            const auto& g = engine.graph();
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(6);
+            oss << "{\"nodes\":[";
+            for (NodeId u = 0; u < g.num_nodes(); ++u) {
+                if (u > 0) oss << ",";
+                const auto& loc = g.node_location(u);
+                oss << "{\"id\":" << u << ",\"lat\":" << loc.lat << ",\"lon\":" << loc.lon << "}";
+            }
+            oss << "],\"arcs\":[";
+            for (ArcId a = 0; a < g.num_arcs(); ++a) {
+                if (a > 0) oss << ",";
+                const auto& arc = g.arc(a);
+                oss << "{\"id\":" << a << ",\"from\":" << arc.from << ",\"to\":" << arc.to << "}";
+            }
+            oss << "]}";
+            return HttpResponse{200, "application/json", oss.str()};
         }
 
         if (method == "GET" && path == "/api/route") {

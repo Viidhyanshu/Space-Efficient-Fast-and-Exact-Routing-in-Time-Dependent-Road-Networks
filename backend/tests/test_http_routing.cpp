@@ -23,6 +23,10 @@ int main() {
     assert(r_stats.status_code == 200);
     assert(r_stats.body.find("\"nodes\":36") != std::string::npos);
 
+    auto r_graph = handle_http_request(engine, "GET", "/api/graph");
+    assert(r_graph.status_code == 200);
+    assert(r_graph.body.find("\"arcs\":[") != std::string::npos);
+
     // 3. GET /api/route (by node IDs and by coordinates)
     auto r_route = handle_http_request(engine, "GET", "/api/route?src=0&dst=35&dep=28800");
     assert(r_route.status_code == 200);
