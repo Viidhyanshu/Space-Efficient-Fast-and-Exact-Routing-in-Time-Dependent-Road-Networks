@@ -145,7 +145,9 @@ export default function Home() {
   useEffect(() => {
     if (!origin || !destination || !backendConnected) return;
     let cancelled = false;
-    setRoutingLoading(true);
+    Promise.resolve().then(() => {
+      if (!cancelled) setRoutingLoading(true);
+    });
     fetchRoute(origin.lat, origin.lon, destination.lat, destination.lon, departureSec)
       .then((res) => {
         if (!cancelled) setRouteResult(res);

@@ -58,7 +58,7 @@ export default function CatchupPanel({
   const svgW = 300;
   const svgH = 74;
   let polyPoints = "";
-  let cursorX = (departureSec / 86400) * svgW;
+  const cursorX = (departureSec / 86400) * svgW;
   let bestX: number | null = null;
 
   if (profile && profile.found && profile.breakpoints.length > 0) {

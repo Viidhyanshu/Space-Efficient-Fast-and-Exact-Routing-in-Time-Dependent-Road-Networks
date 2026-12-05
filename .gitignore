@@ -1,23 +1,15 @@
-# Next.js / Node
-node_modules/
-.next/
-out/
-build/
-*.tsbuildinfo
-next-env.d.ts
-
-# C++ Build Artifacts
+# Build artifacts (C++ backend)
 backend/bin/
-backend/build/
+backend/**/*.o
 *.o
-*.a
-*.so
-*.dylib
-*.out
+*.dSYM/
 
-# IDE and OS
+# Frontend build & dependencies
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+
+# OS & editor files
 .DS_Store
 *.swp
-*.swo
-.vscode/
-.idea/
+*.log
