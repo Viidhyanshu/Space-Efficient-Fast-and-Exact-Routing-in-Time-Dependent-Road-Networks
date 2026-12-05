@@ -98,6 +98,44 @@ CustomizationStats RoutingEngine::apply_congestion_multiplier(ArcId arc_id,
         arc_id, TravelTimeProfile(std::move(scaled), graph_.arc(arc_id).profile.period()), true);
 }
 
+bool RoutingEngine::ensure_graph_covers(double src_lat, double src_lon,
+                                        double dst_lat, double dst_lon) {
+    if (graph_.num_nodes() > 0) {
+        double min_lat = graph_.node_location(0).lat;
+        double max_lat = min_lat;
+        double min_lon = graph_.node_location(0).lon;
+        double max_lon = min_lon;
+        for (NodeId u = 1; u < graph_.num_nodes(); ++u) {
+            const auto& loc = graph_.node_location(u);
+            min_lat = std::min(min_lat, loc.lat);
+            max_lat = std::max(max_lat, loc.lat);
+            min_lon = std::min(min_lon, loc.lon);
+            max_lon = std::max(max_lon, loc.lon);
+        }
+        const double pad = 0.05;
+        if (src_lat >= min_lat - pad && src_lat <= max_lat + pad &&
+            dst_lat >= min_lat - pad && dst_lat <= max_lat + pad &&
+            src_lon >= min_lon - pad && src_lon <= max_lon + pad &&
+            dst_lon >= min_lon - pad && dst_lon <= max_lon + pad) {
+            return false;
+        }
+    }
+
+    const double center_lat = 0.5 * (src_lat + dst_lat);
+    const double center_lon = 0.5 * (src_lon + dst_lon);
+    const double span = std::max({std::abs(dst_lat - src_lat), std::abs(dst_lon - src_lon), 0.04});
+    const double spacing = (span * 1.35) / 11.0;
+
+    graph_ = generate_city_grid(12, 12, center_lat, center_lon, spacing);
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<NodeId> order = compute_inertial_nested_dissection_order(graph_);
+    cch_ = CCHGraph::build(graph_, order);
+    const auto t1 = std::chrono::steady_clock::now();
+    phase1_time_ms_ = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    customization_stats_ = customize_cch(cch_, graph_, beta_, epsilon_);
+    return true;
+}
+
 void RoutingEngine::append_path_coords_json(std::string& out,
                                             const std::vector<NodeId>& path) const {
     std::ostringstream oss;

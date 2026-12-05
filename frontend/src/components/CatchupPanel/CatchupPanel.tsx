@@ -80,7 +80,7 @@ export default function CatchupPanel({
 
   return (
     <div
-      className={`fixed bottom-4 left-4 z-20 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border p-3.5 shadow-xl backdrop-blur-md ${cardCls}`}
+      className={`fixed bottom-4 right-16 z-30 w-[340px] max-w-[calc(100vw-5rem)] rounded-2xl border p-3.5 shadow-xl backdrop-blur-md ${cardCls}`}
     >
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">

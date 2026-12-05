@@ -47,6 +47,11 @@ public:
                                             bool enforce_fifo = false);
     CustomizationStats apply_congestion_multiplier(ArcId arc_id, double multiplier);
 
+    // Rebuild the synthetic city grid to span [src, dst] if coordinates are outside current graph.
+    // Returns true if the graph was rebuilt.
+    bool ensure_graph_covers(double src_lat, double src_lon,
+                             double dst_lat, double dst_lon);
+
     // Graph & CCH accessors
     const TimeDependentGraph& graph() const { return graph_; }
     const CCHGraph& cch() const { return cch_; }

@@ -34,7 +34,7 @@ std::unordered_map<std::string, std::string> parse_query_params(const std::strin
     return params;
 }
 
-bool resolve_od(const RoutingEngine& engine,
+bool resolve_od(RoutingEngine& engine,
                 const std::unordered_map<std::string, std::string>& params,
                 NodeId& src,
                 NodeId& dst) {
@@ -52,12 +52,13 @@ bool resolve_od(const RoutingEngine& engine,
     auto it_dlon = params.find("dst_lon");
     if (it_slat != params.end() && it_slon != params.end() &&
         it_dlat != params.end() && it_dlon != params.end()) {
-        src = find_nearest_node(engine.graph(),
-                                std::stod(it_slat->second),
-                                std::stod(it_slon->second));
-        dst = find_nearest_node(engine.graph(),
-                                std::stod(it_dlat->second),
-                                std::stod(it_dlon->second));
+        double slat = std::stod(it_slat->second);
+        double slon = std::stod(it_slon->second);
+        double dlat = std::stod(it_dlat->second);
+        double dlon = std::stod(it_dlon->second);
+        engine.ensure_graph_covers(slat, slon, dlat, dlon);
+        src = find_nearest_node(engine.graph(), slat, slon);
+        dst = find_nearest_node(engine.graph(), dlat, dlon);
         return src != INVALID_NODE && dst != INVALID_NODE;
     }
     return false;

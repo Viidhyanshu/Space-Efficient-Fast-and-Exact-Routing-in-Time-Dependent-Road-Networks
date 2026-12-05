@@ -170,11 +170,16 @@ export default function Home() {
     Promise.all([
       fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
       fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
+      fetchGraph(),
+      fetchStats(),
     ])
-      .then(([prof, iv]) => {
+      .then(([prof, iv, g, s]) => {
         if (cancelled) return;
         setProfileResult(prof);
         setIntervalResult(iv);
+        setGraphNodes(g.nodes);
+        setGraphArcs(g.arcs);
+        setEngineStats(s);
       })
       .catch(() => {
         if (!cancelled) {
