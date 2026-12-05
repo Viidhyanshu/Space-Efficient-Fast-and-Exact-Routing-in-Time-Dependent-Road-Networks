@@ -323,4 +323,161 @@ TravelTimeProfile TravelTimeProfile::link(const TravelTimeProfile& g, const Trav
     return TravelTimeProfile(std::move(result), P);
 }
 
+namespace {
+
+std::vector<Breakpoint> unroll_over_period(const TravelTimeProfile& prof) {
+    const Timestamp P = prof.period();
+    const auto& bps = prof.breakpoints();
+    std::vector<Breakpoint> out;
+    if (bps.empty()) {
+        return out;
+    }
+    out.reserve(bps.size() + 2);
+    if (bps.front().departure_time > EPS) {
+        out.push_back(Breakpoint{0.0, prof.evaluate(0.0)});
+    }
+    for (const auto& bp : bps) {
+        out.push_back(bp);
+    }
+    out.push_back(Breakpoint{P, out.front().travel_time});
+    return out;
+}
+
+void compact_collinear(std::vector<Breakpoint>& pts) {
+    if (pts.size() < 3) return;
+    std::vector<Breakpoint> compact;
+    compact.reserve(pts.size());
+    for (const auto& bp : pts) {
+        while (compact.size() >= 2) {
+            const auto& p0 = compact[compact.size() - 2];
+            const auto& p1 = compact[compact.size() - 1];
+            const Duration interp =
+                interpolate(p1.departure_time, p0.departure_time, p0.travel_time,
+                            bp.departure_time, bp.travel_time);
+            if (std::abs(interp - p1.travel_time) <= 1e-7) {
+                compact.pop_back();
+            } else {
+                break;
+            }
+        }
+        compact.push_back(bp);
+    }
+    pts = std::move(compact);
+}
+
+} // namespace
+
+MergeResult TravelTimeProfile::merge(const TravelTimeProfile& f,
+                                     const TravelTimeProfile& g) {
+    const Timestamp P = f.empty() ? g.period() : f.period();
+    if (f.empty()) {
+        return {g, {DominanceInterval{0.0, P, true}}};
+    }
+    if (g.empty()) {
+        return {f, {DominanceInterval{0.0, P, false}}};
+    }
+
+    // Fast bound checks before sweeping
+    if (f.max_travel_time() <= g.min_travel_time() + EPS) {
+        return {f, {DominanceInterval{0.0, P, false}}};
+    }
+    if (g.max_travel_time() + EPS < f.min_travel_time()) {
+        return {g, {DominanceInterval{0.0, P, true}}};
+    }
+
+    const auto f_unrolled = unroll_over_period(f);
+    const auto g_unrolled = unroll_over_period(g);
+
+    std::vector<Breakpoint> merged_pts;
+    merged_pts.reserve(f_unrolled.size() + g_unrolled.size());
+    std::vector<DominanceInterval> intervals;
+
+    auto push_interval = [&](Timestamp a, Timestamp b, bool take_second) {
+        if (b - a <= EPS) return;
+        if (!intervals.empty() && intervals.back().take_second == take_second &&
+            std::abs(intervals.back().end - a) <= EPS) {
+            intervals.back().end = b;
+        } else {
+            intervals.push_back(DominanceInterval{a, b, take_second});
+        }
+    };
+
+    size_t i = 0;
+    size_t j = 0;
+    Timestamp t = 0.0;
+
+    while (i + 1 < f_unrolled.size() && j + 1 < g_unrolled.size()) {
+        const Timestamp t_next =
+            std::min(f_unrolled[i + 1].departure_time, g_unrolled[j + 1].departure_time);
+
+        if (t_next - t > EPS) {
+            const Duration f0 = interpolate(t, f_unrolled[i].departure_time, f_unrolled[i].travel_time,
+                                            f_unrolled[i + 1].departure_time, f_unrolled[i + 1].travel_time);
+            const Duration f1 = interpolate(t_next, f_unrolled[i].departure_time, f_unrolled[i].travel_time,
+                                            f_unrolled[i + 1].departure_time, f_unrolled[i + 1].travel_time);
+            const Duration g0 = interpolate(t, g_unrolled[j].departure_time, g_unrolled[j].travel_time,
+                                            g_unrolled[j + 1].departure_time, g_unrolled[j + 1].travel_time);
+            const Duration g1 = interpolate(t_next, g_unrolled[j].departure_time, g_unrolled[j].travel_time,
+                                            g_unrolled[j + 1].departure_time, g_unrolled[j + 1].travel_time);
+
+            const double d0 = f0 - g0;
+            const double d1 = f1 - g1;
+
+            if ((d0 > EPS && d1 < -EPS) || (d0 < -EPS && d1 > EPS)) {
+                const double alpha = d0 / (d0 - d1);
+                const Timestamp t_cross = t + alpha * (t_next - t);
+                const Duration y_cross = f0 + alpha * (f1 - f0);
+
+                // First half [t, t_cross]
+                merged_pts.push_back(Breakpoint{t, std::min(f0, g0)});
+                push_interval(t, t_cross, g0 < f0 - EPS);
+
+                // Second half [t_cross, t_next]
+                merged_pts.push_back(Breakpoint{t_cross, y_cross});
+                push_interval(t_cross, t_next, g1 < f1 - EPS);
+            } else {
+                const Duration f_mid = 0.5 * (f0 + f1);
+                const Duration g_mid = 0.5 * (g0 + g1);
+                merged_pts.push_back(Breakpoint{t, std::min(f0, g0)});
+                push_interval(t, t_next, g_mid < f_mid - EPS);
+            }
+        }
+
+        t = t_next;
+        if (f_unrolled[i + 1].departure_time <= t + EPS) ++i;
+        if (g_unrolled[j + 1].departure_time <= t + EPS) ++j;
+    }
+
+    compact_collinear(merged_pts);
+    return {TravelTimeProfile(std::move(merged_pts), P), std::move(intervals)};
+}
+
+bool TravelTimeProfile::dominates(const TravelTimeProfile& a, const TravelTimeProfile& b) {
+    if (a.empty()) return false;
+    if (b.empty()) return true;
+    if (a.max_travel_time() <= b.min_travel_time() + EPS) return true;
+    if (a.min_travel_time() > b.max_travel_time() + EPS) return false;
+
+    const auto a_unrolled = unroll_over_period(a);
+    const auto b_unrolled = unroll_over_period(b);
+
+    size_t i = 0;
+    size_t j = 0;
+    Timestamp t = 0.0;
+    while (i + 1 < a_unrolled.size() && j + 1 < b_unrolled.size()) {
+        const Timestamp t_next =
+            std::min(a_unrolled[i + 1].departure_time, b_unrolled[j + 1].departure_time);
+        const Duration a0 = interpolate(t, a_unrolled[i].departure_time, a_unrolled[i].travel_time,
+                                        a_unrolled[i + 1].departure_time, a_unrolled[i + 1].travel_time);
+        const Duration b0 = interpolate(t, b_unrolled[j].departure_time, b_unrolled[j].travel_time,
+                                        b_unrolled[j + 1].departure_time, b_unrolled[j + 1].travel_time);
+        if (a0 > b0 + EPS) return false;
+
+        t = t_next;
+        if (a_unrolled[i + 1].departure_time <= t + EPS) ++i;
+        if (b_unrolled[j + 1].departure_time <= t + EPS) ++j;
+    }
+    return true;
+}
+
 } // namespace catchup

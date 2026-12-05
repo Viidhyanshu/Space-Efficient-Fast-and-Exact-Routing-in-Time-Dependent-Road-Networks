@@ -15,6 +15,14 @@ struct Breakpoint {
 
 static_assert(sizeof(Breakpoint) == 16, "Breakpoint must be 16 bytes");
 
+struct DominanceInterval {
+    Timestamp start = 0.0;
+    Timestamp end = 0.0;
+    bool take_second = false;
+};
+
+struct MergeResult;
+
 // Periodic piecewise linear travel time function f : R -> R>0 (Section 2.1).
 class TravelTimeProfile {
 public:
@@ -40,6 +48,12 @@ public:
     // Traverses first f (arc uv), then g (arc vw).
     static TravelTimeProfile link(const TravelTimeProfile& g, const TravelTimeProfile& f);
 
+    // Merge two travel time functions: min(f, g) with exact dominance intervals (Section 2.1).
+    static MergeResult merge(const TravelTimeProfile& f, const TravelTimeProfile& g);
+
+    // Returns true iff a(tau) <= b(tau) for all tau in [0, period) (Section 2.3 pruning).
+    static bool dominates(const TravelTimeProfile& a, const TravelTimeProfile& b);
+
     // Complexity |f| = number of breakpoints (Section 2.1).
     size_t complexity() const { return breakpoints_.size(); }
     bool empty() const { return breakpoints_.empty(); }
@@ -57,6 +71,11 @@ private:
     Duration max_tt_ = 0.0;
 
     void normalize_and_compute_bounds();
+};
+
+struct MergeResult {
+    TravelTimeProfile merged;
+    std::vector<DominanceInterval> intervals;
 };
 
 } // namespace catchup
