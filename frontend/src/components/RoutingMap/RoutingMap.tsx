@@ -31,7 +31,7 @@ export interface RoutingMapProps {
 }
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
-const BRIGHT_STYLE_URL = "https://tiles.openfreemap.org/styles/bright";
+const LIBERTY_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
@@ -341,11 +341,9 @@ export default function RoutingMap({
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: BRIGHT_STYLE_URL,
+      style: LIBERTY_STYLE_URL,
       center: [initialCenter.lon, initialCenter.lat],
       zoom: initialZoom,
-      pitch: 45,
-      maxPitch: 75,
       fadeDuration: 0,
       refreshExpiredTiles: false,
       attributionControl: {},
@@ -424,8 +422,7 @@ export default function RoutingMap({
     if (!map || !userLocation) return;
     map.flyTo({
       center: [userLocation.lon, userLocation.lat],
-      zoom: 15,
-      pitch: 45,
+      zoom: 14,
       duration: 800,
     });
   }, [userLocation]);
@@ -435,8 +432,7 @@ export default function RoutingMap({
     if (!map || !searchedLocation) return;
     map.flyTo({
       center: [searchedLocation.lon, searchedLocation.lat],
-      zoom: 15.5,
-      pitch: 45,
+      zoom: 15,
       duration: 800,
     });
   }, [searchedLocation]);
