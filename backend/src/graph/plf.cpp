@@ -120,4 +120,74 @@ Duration TravelTimeProfile::evaluate(Timestamp tau) const {
                        p2.departure_time, p2.travel_time);
 }
 
+bool TravelTimeProfile::is_fifo() const {
+    if (breakpoints_.empty()) {
+        return false;
+    }
+    for (const auto& bp : breakpoints_) {
+        if (bp.travel_time <= 0.0) {
+            return false;
+        }
+    }
+    if (breakpoints_.size() == 1) {
+        return true;
+    }
+
+    const size_t n = breakpoints_.size();
+    for (size_t i = 0; i + 1 < n; ++i) {
+        const Timestamp arr_curr = breakpoints_[i].departure_time + breakpoints_[i].travel_time;
+        const Timestamp arr_next =
+            breakpoints_[i + 1].departure_time + breakpoints_[i + 1].travel_time;
+        if (arr_next + EPS < arr_curr) {
+            return false;
+        }
+    }
+
+    // Check periodic wrap-around segment [n-1 -> 0 + period_]
+    const Timestamp arr_last = breakpoints_.back().departure_time + breakpoints_.back().travel_time;
+    const Timestamp arr_wrap =
+        (breakpoints_.front().departure_time + period_) + breakpoints_.front().travel_time;
+    return arr_wrap + EPS >= arr_last;
+}
+
+TravelTimeProfile TravelTimeProfile::enforce_fifo() const {
+    if (breakpoints_.empty()) {
+        return *this;
+    }
+
+    std::vector<Breakpoint> pts = breakpoints_;
+    for (auto& bp : pts) {
+        if (bp.travel_time <= EPS) {
+            bp.travel_time = EPS;
+        }
+    }
+
+    const size_t n = pts.size();
+    if (n > 1) {
+        // At most two passes around the periodic cycle suffice to propagate arrival-time monotonicity.
+        for (int pass = 0; pass < 2; ++pass) {
+            bool changed = false;
+            for (size_t i = 0; i + 1 < n; ++i) {
+                const Timestamp arr_curr = pts[i].departure_time + pts[i].travel_time;
+                const Timestamp arr_next = pts[i + 1].departure_time + pts[i + 1].travel_time;
+                if (arr_next < arr_curr) {
+                    pts[i + 1].travel_time = arr_curr - pts[i + 1].departure_time;
+                    changed = true;
+                }
+            }
+            const Timestamp arr_last = pts.back().departure_time + pts.back().travel_time;
+            const Timestamp arr_wrap = (pts.front().departure_time + period_) + pts.front().travel_time;
+            if (arr_wrap < arr_last) {
+                pts.front().travel_time = arr_last - (pts.front().departure_time + period_);
+                changed = true;
+            }
+            if (!changed) {
+                break;
+            }
+        }
+    }
+
+    return TravelTimeProfile(std::move(pts), period_);
+}
+
 } // namespace catchup

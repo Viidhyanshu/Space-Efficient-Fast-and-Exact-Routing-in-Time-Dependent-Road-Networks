@@ -29,6 +29,13 @@ public:
     // Evaluate f(tau) via binary search + linear interpolation with periodic wrap-around.
     Duration evaluate(Timestamp tau) const;
 
+    // Check strict positivity (f(tau) > 0) and FIFO property across the entire period:
+    // for all sigma <= tau, sigma + f(sigma) <= tau + f(tau) (Section 2.1).
+    bool is_fifo() const;
+
+    // Return a FIFO-compliant copy by clamping arrival times monotonically (including wrap-around).
+    TravelTimeProfile enforce_fifo() const;
+
     // Complexity |f| = number of breakpoints (Section 2.1).
     size_t complexity() const { return breakpoints_.size(); }
     bool empty() const { return breakpoints_.empty(); }
