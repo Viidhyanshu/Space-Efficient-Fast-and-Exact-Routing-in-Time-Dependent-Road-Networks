@@ -1,8 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
-import type { Map as MapLibreMap } from "maplibre-gl";
-import { RoutingMap } from "@/components/RoutingMap";
+import type { Map as LeafletMap } from "leaflet";
 import { ThemeToggle, type MapTheme } from "@/components/ThemeToggle";
 import { GpsButton } from "@/components/GpsButton";
 import { ZoomControls } from "@/components/ZoomControls";
@@ -11,6 +11,11 @@ import { SearchBar } from "@/components/SearchBar";
 import { DirectionsPanel, type LocationPoint } from "@/components/DirectionsPanel";
 import { getCurrentLocation } from "@/lib/geolocation";
 import type { LatLon } from "@/types/routing";
+
+const RoutingMap = dynamic(
+  () => import("@/components/RoutingMap").then((mod) => mod.RoutingMap),
+  { ssr: false }
+);
 
 const LAST_LOC_KEY = "routewise_last_location";
 
@@ -38,7 +43,7 @@ export default function Home() {
   const [destination, setDestination] = useState<LocationPoint | null>(null);
   const [activeField, setActiveField] = useState<"origin" | "destination">("origin");
 
-  const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null);
+  const [mapInstance, setMapInstance] = useState<LeafletMap | null>(null);
   const [bearing, setBearing] = useState<number>(0);
 
   const handleLocationFound = useCallback((coords: LatLon) => {
@@ -64,23 +69,23 @@ export default function Home() {
   }, [handleLocationFound]);
 
   const handleZoomIn = useCallback(() => {
-    mapInstance?.zoomIn({ duration: 250 });
+    mapInstance?.zoomIn();
   }, [mapInstance]);
 
   const handleZoomOut = useCallback(() => {
-    mapInstance?.zoomOut({ duration: 250 });
+    mapInstance?.zoomOut();
   }, [mapInstance]);
 
   const handleResetNorth = useCallback(() => {
-    mapInstance?.easeTo({ bearing: 0, pitch: 0, duration: 400 });
-  }, [mapInstance]);
+    setBearing(0);
+    if (mapInstance && userLocation) {
+      mapInstance.flyTo([userLocation.lat, userLocation.lon], 14, { duration: 0.4 });
+    }
+  }, [mapInstance, userLocation]);
 
-  const handleRotate = useCallback(
-    (nextBearing: number) => {
-      mapInstance?.setBearing(nextBearing);
-    },
-    [mapInstance]
-  );
+  const handleRotate = useCallback((nextBearing: number) => {
+    setBearing(nextBearing);
+  }, []);
 
   const handleOpenDirections = useCallback(() => {
     if (searchedLocation && !destination) {
@@ -161,7 +166,6 @@ export default function Home() {
         destinationLocation={destination}
         onMapClick={handleMapClick}
         onMapReady={setMapInstance}
-        onBearingChange={setBearing}
       />
     </main>
   );

@@ -25,6 +25,6 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
-.map-canvas-dark .maplibregl-canvas {
+.map-canvas-dark .leaflet-tile-pane {
   filter: invert(92%) hue-rotate(180deg) saturate(125%) contrast(105%) brightness(95%);
 }
