@@ -481,7 +481,7 @@ export default function DirectionsPanel({
 
           {suggestions.length > 0 && (
             <div
-              className={`${activeField === "origin" ? "border-t" : ""} max-h-64 overflow-y-auto ${
+              className={`${activeField === "origin" ? "border-t" : ""} max-h-64 overflow-y-auto no-scrollbar ${
                 isDark ? "border-slate-800" : "border-slate-100"
               }`}
             >
@@ -658,7 +658,7 @@ export default function DirectionsPanel({
           {/* Turn-by-Turn Steps */}
           {alternatives[selectedAltIndex]?.steps?.length > 0 && (
             <div
-              className={`flex-1 overflow-y-auto border-t px-4 py-2 ${
+              className={`flex-1 overflow-y-auto no-scrollbar rounded-br-[50px] border-t px-4 pt-2 pb-8 ${
                 isDark ? "border-slate-800" : "border-slate-200"
               }`}
             >
@@ -669,7 +669,7 @@ export default function DirectionsPanel({
               >
                 Turn-by-turn directions
               </div>
-              <ol className="divide-y divide-slate-200/60 dark:divide-slate-800/80">
+              <ol className={`divide-y ${isDark ? "divide-slate-800" : "divide-slate-100"}`}>
                 {alternatives[selectedAltIndex].steps.map((step, sIdx) => (
                   <li key={sIdx} className="py-2.5 flex items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5 min-w-0">

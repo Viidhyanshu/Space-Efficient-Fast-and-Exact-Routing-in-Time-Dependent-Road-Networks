@@ -28,3 +28,12 @@ body {
 .map-canvas-dark .maplibregl-canvas {
   filter: invert(92%) hue-rotate(180deg) saturate(125%) contrast(105%) brightness(95%);
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
