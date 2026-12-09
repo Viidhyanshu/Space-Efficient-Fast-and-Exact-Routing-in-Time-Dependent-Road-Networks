@@ -189,7 +189,7 @@ export default function DirectionsPanel({
       } catch (err) {
         if ((err as Error)?.name !== "AbortError") {
           setSuggestions([]);
-          setSearchError("Unable to search places right now. Try again or click on the map.");
+          setSearchError(activeField === "origin" ? "Unable to search places right now. Try again or click on the map." : "Unable to search places right now. Please try again.");
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -268,7 +268,7 @@ export default function DirectionsPanel({
       }
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
-        setSearchError("Unable to search places right now. Try again or click on the map.");
+        setSearchError(activeField === "origin" ? "Unable to search places right now. Try again or click on the map." : "Unable to search places right now. Please try again.");
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -598,7 +598,8 @@ export default function DirectionsPanel({
                     : "border-slate-100 text-slate-500"
                 }`}
               >
-                No places found for &ldquo;{activeQuery.trim()}&rdquo;. Try another name or click on the map.
+                No places found for &ldquo;{activeQuery.trim()}&rdquo;. Try another name
+                {activeField === "origin" ? " or click on the map." : "."}
               </div>
             )}
         </div>

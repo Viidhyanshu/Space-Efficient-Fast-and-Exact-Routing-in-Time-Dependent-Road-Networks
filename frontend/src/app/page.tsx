@@ -274,13 +274,9 @@ export default function Home() {
 
   const handleMapClick = useCallback(
     (coords: LatLon) => {
-      if (!directionsOpen) return;
-      if (activeField === "origin") {
-        setOrigin(coords);
-        setActiveField("destination");
-      } else {
-        setDestination(coords);
-      }
+      if (!directionsOpen || activeField !== "origin") return;
+      setOrigin(coords);
+      setActiveField("destination");
     },
     [directionsOpen, activeField]
   );
