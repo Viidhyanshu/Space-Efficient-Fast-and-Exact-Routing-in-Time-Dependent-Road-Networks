@@ -38,7 +38,105 @@ const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
 const LIBERTY_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const FIORD_STYLE_URL = "https://tiles.openfreemap.org/styles/fiord";
 
+function ensureFiordPoiLayers(map: MapLibreMap) {
+  if (!map.getSource("openmaptiles")) return;
+
+  const textField = [
+    "case",
+    ["has", "name:nonlatin"],
+    ["concat", ["get", "name:latin"], "\n", ["get", "name:nonlatin"]],
+    ["coalesce", ["get", "name_en"], ["get", "name"]],
+  ];
+
+  const poiIcon = [
+    "match",
+    ["get", "subclass"],
+    ["florist", "furniture"],
+    ["get", "subclass"],
+    ["get", "class"],
+  ];
+
+  const poiTiers: Array<{ id: string; minzoom: number; filter: unknown[] }> = [
+    {
+      id: "poi_r20",
+      minzoom: 17,
+      filter: ["all", ["match", ["geometry-type"], ["MultiPoint", "Point"], true, false], [">=", ["get", "rank"], 20]],
+    },
+    {
+      id: "poi_r7",
+      minzoom: 16,
+      filter: ["all", ["match", ["geometry-type"], ["MultiPoint", "Point"], true, false], [">=", ["get", "rank"], 7], ["<", ["get", "rank"], 20]],
+    },
+    {
+      id: "poi_r1",
+      minzoom: 15,
+      filter: ["all", ["match", ["geometry-type"], ["MultiPoint", "Point"], true, false], [">=", ["get", "rank"], 1], ["<", ["get", "rank"], 7]],
+    },
+  ];
+
+  for (const tier of poiTiers) {
+    if (!map.getLayer(tier.id)) {
+      map.addLayer({
+        id: tier.id,
+        type: "symbol",
+        source: "openmaptiles",
+        "source-layer": "poi",
+        minzoom: tier.minzoom,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        filter: tier.filter as any,
+        layout: {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          "icon-image": poiIcon as any,
+          "icon-optional": true,
+          "text-anchor": "top",
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          "text-field": textField as any,
+          "text-font": ["Noto Sans Italic"],
+          "text-max-width": 9,
+          "text-offset": [0, 0.6],
+          "text-size": 12,
+        },
+        paint: {
+          "text-color": "#cbd5e1",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "#1e293b",
+          "text-halo-width": 1.2,
+        },
+      });
+    }
+  }
+
+  if (!map.getLayer("poi_transit")) {
+    map.addLayer({
+      id: "poi_transit",
+      type: "symbol",
+      source: "openmaptiles",
+      "source-layer": "poi",
+      filter: ["match", ["get", "class"], ["airport", "bus", "rail"], true, false],
+      layout: {
+        "icon-image": ["to-string", ["get", "class"]],
+        "icon-size": 0.7,
+        "icon-optional": true,
+        "text-anchor": "left",
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        "text-field": textField as any,
+        "text-font": ["Noto Sans Italic"],
+        "text-max-width": 9,
+        "text-offset": [0.9, 0],
+        "text-size": 12,
+      },
+      paint: {
+        "text-color": "#7dd3fc",
+        "text-halo-blur": 0.5,
+        "text-halo-color": "#1e293b",
+        "text-halo-width": 1.2,
+      },
+    });
+  }
+}
+
 function applyLabelZoomRanges(map: MapLibreMap) {
+  ensureFiordPoiLayers(map);
   for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
     if (map.getLayer(poiLayer)) {
       map.setLayerZoomRange(poiLayer, 11, 24);
