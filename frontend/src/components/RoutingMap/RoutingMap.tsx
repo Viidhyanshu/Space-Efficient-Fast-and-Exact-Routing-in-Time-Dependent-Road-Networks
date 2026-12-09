@@ -36,6 +36,19 @@ export interface RoutingMapProps {
 
 const DEFAULT_CENTER: LatLon = { lat: 49.0069, lon: 8.4037 };
 const LIBERTY_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+const FIORD_STYLE_URL = "https://tiles.openfreemap.org/styles/fiord";
+
+function applyLabelZoomRanges(map: MapLibreMap) {
+  for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
+    if (map.getLayer(poiLayer)) {
+      map.setLayerZoomRange(poiLayer, 11, 24);
+      map.setLayoutProperty(poiLayer, "icon-optional", true);
+    }
+  }
+  if (map.getLayer("highway-name-major")) map.setLayerZoomRange("highway-name-major", 10, 24);
+  if (map.getLayer("highway-name-minor")) map.setLayerZoomRange("highway-name-minor", 12, 24);
+  if (map.getLayer("highway-name-path")) map.setLayerZoomRange("highway-name-path", 13, 24);
+}
 
 export default function RoutingMap({
   center = DEFAULT_CENTER,
@@ -62,6 +75,7 @@ export default function RoutingMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const loadedRef = useRef<boolean>(false);
+  const styleThemeRef = useRef<"dark" | "light">(theme);
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
   const onMapClickRef = useRef(onMapClick);
@@ -387,13 +401,14 @@ export default function RoutingMap({
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: LIBERTY_STYLE_URL,
+      style: theme === "dark" ? FIORD_STYLE_URL : LIBERTY_STYLE_URL,
       center: [initialCenter.lon, initialCenter.lat],
       zoom: initialZoom,
       fadeDuration: 0,
       refreshExpiredTiles: false,
       attributionControl: {},
     });
+    styleThemeRef.current = theme;
 
     map.addControl(new ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-right");
     map.on("rotate", () => {
@@ -403,18 +418,7 @@ export default function RoutingMap({
 
     map.on("load", () => {
       loadedRef.current = true;
-
-      // Show POI, landmark, and road/street names at lower zoom levels (like Google Maps)
-      for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
-        if (map.getLayer(poiLayer)) {
-          map.setLayerZoomRange(poiLayer, 11, 24);
-          map.setLayoutProperty(poiLayer, "icon-optional", true);
-        }
-      }
-      if (map.getLayer("highway-name-major")) map.setLayerZoomRange("highway-name-major", 10, 24);
-      if (map.getLayer("highway-name-minor")) map.setLayerZoomRange("highway-name-minor", 12, 24);
-      if (map.getLayer("highway-name-path")) map.setLayerZoomRange("highway-name-path", 13, 24);
-
+      applyLabelZoomRanges(map);
       ensureSourcesAndLayers(map);
 
       map.on("click", "network-nodes-layer", (e) => {
@@ -447,6 +451,25 @@ export default function RoutingMap({
     // Initialize MapLibre once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || styleThemeRef.current === theme) return;
+    styleThemeRef.current = theme;
+    loadedRef.current = false;
+
+    const handleStyleLoad = () => {
+      loadedRef.current = true;
+      applyLabelZoomRanges(map);
+      ensureSourcesAndLayers(map);
+    };
+    map.once("style.load", handleStyleLoad);
+    map.setStyle(theme === "dark" ? FIORD_STYLE_URL : LIBERTY_STYLE_URL);
+
+    return () => {
+      map.off("style.load", handleStyleLoad);
+    };
+  }, [theme, ensureSourcesAndLayers]);
 
   useEffect(() => {
     syncLayers();
@@ -486,7 +509,7 @@ export default function RoutingMap({
   }, [searchedLocation]);
 
   return (
-    <div className={`relative w-full h-full ${theme === "dark" ? "map-canvas-dark" : ""}`}>
+    <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" />
     </div>
   );
