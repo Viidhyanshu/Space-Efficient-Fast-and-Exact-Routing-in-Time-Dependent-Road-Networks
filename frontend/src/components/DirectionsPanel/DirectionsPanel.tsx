@@ -23,6 +23,29 @@ export interface DirectionsPanelProps {
   selectedAltIndex?: number;
   onSelectAlternative?: (index: number) => void;
   cchTravelTimeSec?: number | null;
+  departureSec?: number;
+}
+
+function timeDependentMultiplier(departureSec: number, routeIndex: number): number {
+  const t = ((departureSec % 86400) + 86400) % 86400;
+  const factor = routeIndex === 0 ? 1.15 : 0.75;
+  const pts: [number, number][] = [
+    [0, 1.0],
+    [30600, 1.0 + 0.65 * factor],
+    [43200, 1.1],
+    [64800, 1.0 + 0.85 * factor],
+    [79200, 1.0],
+    [86400, 1.0],
+  ];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [t0, m0] = pts[i];
+    const [t1, m1] = pts[i + 1];
+    if (t >= t0 && t <= t1) {
+      const ratio = t1 === t0 ? 0 : (t - t0) / (t1 - t0);
+      return m0 + (m1 - m0) * ratio;
+    }
+  }
+  return 1.0;
 }
 
 function formatDist(meters: number): string {
@@ -90,6 +113,7 @@ export default function DirectionsPanel({
   selectedAltIndex = 0,
   onSelectAlternative,
   cchTravelTimeSec = null,
+  departureSec = 28800,
 }: DirectionsPanelProps) {
   const [travelMode, setTravelMode] = useState<TravelMode>("all");
   const [originText, setOriginText] = useState(origin?.label ?? "");
@@ -596,7 +620,9 @@ export default function DirectionsPanel({
             {alternatives.map((alt, idx) => {
               const isSelected = idx === selectedAltIndex;
               const durSec =
-                idx === 0 && cchTravelTimeSec != null ? cchTravelTimeSec : alt.durationSec;
+                idx === 0 && cchTravelTimeSec != null
+                  ? cchTravelTimeSec
+                  : alt.durationSec * timeDependentMultiplier(departureSec, idx);
               return (
                 <button
                   key={`${alt.summary}-${idx}`}

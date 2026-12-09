@@ -304,6 +304,7 @@ export default function Home() {
           selectedAltIndex={selectedAltIndex}
           onSelectAlternative={setSelectedAltIndex}
           cchTravelTimeSec={routeResult?.found ? routeResult.travel_time : null}
+          departureSec={departureSec}
         />
       ) : (
         <SearchBar
