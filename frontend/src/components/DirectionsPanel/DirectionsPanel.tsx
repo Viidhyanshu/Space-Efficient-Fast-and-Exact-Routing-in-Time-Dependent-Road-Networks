@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AlternativeRoute, LatLon } from "@/types/routing";
 import type { MapTheme } from "@/components/ThemeToggle";
 import { getCurrentLocation } from "@/lib/geolocation";
@@ -60,6 +60,41 @@ interface PhotonFeature {
   };
 }
 
+async function fetchPhotonSuggestions(
+  query: string,
+  bias: LatLon | null,
+  signal?: AbortSignal
+): Promise<Suggestion[]> {
+  const params = new URLSearchParams({ q: query, limit: "5" });
+  if (bias) {
+    params.set("lat", String(bias.lat));
+    params.set("lon", String(bias.lon));
+  }
+  const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Search request failed (${res.status})`);
+  }
+  const data = await res.json();
+  return (
+    (data.features as PhotonFeature[] | undefined)?.map((f, idx) => {
+      const p = f.properties;
+      const name = p.name || p.street || p.city || query;
+      const subtitle = [p.street, p.city, p.state, p.country]
+        .filter((v, i, arr) => Boolean(v) && v !== name && arr.indexOf(v) === i)
+        .join(", ");
+      return {
+        id: `${p.osm_id ?? idx}-${idx}`,
+        name,
+        subtitle,
+        lat: f.geometry.coordinates[1],
+        lon: f.geometry.coordinates[0],
+      };
+    }) ?? []
+  );
+}
+
 export default function DirectionsPanel({
   theme,
   origin,
@@ -80,8 +115,12 @@ export default function DirectionsPanel({
   const [originText, setOriginText] = useState(origin?.label ?? "");
   const [destText, setDestText] = useState(destination?.label ?? "");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const quickSearchControllerRef = useRef<AbortController | null>(null);
   const isDark = theme === "dark";
 
   // Sync input display when map click or swap updates coordinates
@@ -105,46 +144,53 @@ export default function DirectionsPanel({
 
   // Debounced Photon autocomplete for the active field
   const activeQuery = activeField === "origin" ? originText : destText;
+  const biasPoint: LatLon | null =
+    activeField === "destination" && origin
+      ? { lat: origin.lat, lon: origin.lon }
+      : activeField === "origin" && destination
+        ? { lat: destination.lat, lon: destination.lon }
+        : null;
+
   useEffect(() => {
+    quickSearchControllerRef.current?.abort();
     const trimmed = activeQuery.trim();
     if (trimmed.length < 2) {
       setSuggestions([]);
+      setSearching(false);
+      setHasSearched(false);
+      setSearchError(null);
       return;
     }
 
     const currentLabel =
       activeField === "origin" ? origin?.label : destination?.label;
     if (currentLabel && trimmed === currentLabel) {
+      setSuggestions([]);
+      setSearching(false);
+      setHasSearched(false);
+      setSearchError(null);
       return;
     }
 
     const controller = new AbortController();
+    setSearching(true);
+    setSearchError(null);
+    setHasSearched(false);
+
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        const mapped: Suggestion[] =
-          (data.features as PhotonFeature[] | undefined)?.map((f, idx) => {
-            const p = f.properties;
-            const name = p.name || p.street || p.city || trimmed;
-            const subtitle = [p.street, p.city, p.state, p.country]
-              .filter((v, i, arr) => Boolean(v) && v !== name && arr.indexOf(v) === i)
-              .join(", ");
-            return {
-              id: `${p.osm_id ?? idx}-${idx}`,
-              name,
-              subtitle,
-              lat: f.geometry.coordinates[1],
-              lon: f.geometry.coordinates[0],
-            };
-          }) ?? [];
+        const mapped = await fetchPhotonSuggestions(trimmed, biasPoint, controller.signal);
         setSuggestions(mapped);
-      } catch {
-        // Ignore aborted requests
+        setHasSearched(true);
+      } catch (err) {
+        if ((err as Error)?.name !== "AbortError") {
+          setSuggestions([]);
+          setSearchError("Unable to search places right now. Try again or click on the map.");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
       }
     }, 280);
 
@@ -152,9 +198,9 @@ export default function DirectionsPanel({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [activeQuery, activeField, origin?.label, destination?.label]);
+  }, [activeQuery, activeField, origin?.label, origin?.lat, origin?.lon, destination?.label, destination?.lat, destination?.lon]);
 
-  const handlePickSuggestion = (s: Suggestion) => {
+  const handlePickSuggestion = useCallback((s: Suggestion) => {
     const point: LocationPoint = { lat: s.lat, lon: s.lon, label: s.name };
     if (activeField === "origin") {
       onChangeOrigin(point);
@@ -165,7 +211,10 @@ export default function DirectionsPanel({
       setDestText(s.name);
     }
     setSuggestions([]);
-  };
+    setHasSearched(false);
+    setSearchError(null);
+    setSearching(false);
+  }, [activeField, onChangeActiveField, onChangeDestination, onChangeOrigin]);
 
   const handleUseYourLocation = async () => {
     setLocating(true);
@@ -189,11 +238,38 @@ export default function DirectionsPanel({
       setDestText("Your location");
     }
     setSuggestions([]);
+    setHasSearched(false);
+    setSearchError(null);
   };
 
-  const handleQuickSearch = () => {
+  const handleQuickSearch = async () => {
     if (suggestions.length > 0) {
       handlePickSuggestion(suggestions[0]);
+      return;
+    }
+    const trimmed = activeQuery.trim();
+    if (trimmed.length < 2) return;
+
+    quickSearchControllerRef.current?.abort();
+    const controller = new AbortController();
+    quickSearchControllerRef.current = controller;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const mapped = await fetchPhotonSuggestions(trimmed, biasPoint, controller.signal);
+      setSuggestions(mapped);
+      setHasSearched(true);
+      if (mapped.length > 0) {
+        handlePickSuggestion(mapped[0]);
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setSearchError("Unable to search places right now. Try again or click on the map.");
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setSearching(false);
+      }
     }
   };
 
@@ -290,6 +366,12 @@ export default function DirectionsPanel({
                 setOriginText(e.target.value);
                 if (!e.target.value) onChangeOrigin(null);
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleQuickSearch();
+                }
+              }}
               placeholder="Choose starting point, or click on the map"
               className={inputBaseClass(activeField === "origin")}
             />
@@ -318,6 +400,12 @@ export default function DirectionsPanel({
               onChange={(e) => {
                 setDestText(e.target.value);
                 if (!e.target.value) onChangeDestination(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleQuickSearch();
+                }
               }}
               placeholder="Choose destination..."
               className={inputBaseClass(activeField === "destination")}
@@ -367,7 +455,11 @@ export default function DirectionsPanel({
       </div>
 
       {/* Elevated Your location (origin only) + Autocomplete Suggestions card */}
-      {(activeField === "origin" || suggestions.length > 0) && (
+      {(activeField === "origin" ||
+        suggestions.length > 0 ||
+        searching ||
+        Boolean(searchError) ||
+        (hasSearched && activeQuery.trim().length >= 2)) && (
         <div
           className={`border-y shadow-[0_4px_14px_rgba(0,0,0,0.08)] ${
             isDark
@@ -458,6 +550,53 @@ export default function DirectionsPanel({
               ))}
             </div>
           )}
+
+          {searching && suggestions.length === 0 && (
+            <div
+              className={`px-5 py-3 text-xs flex items-center gap-2.5 ${
+                activeField === "origin" ? "border-t" : ""
+              } ${
+                isDark
+                  ? "border-slate-800 text-slate-300"
+                  : "border-slate-100 text-slate-600"
+              }`}
+            >
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0" />
+              <span>Searching places...</span>
+            </div>
+          )}
+
+          {!searching && searchError && suggestions.length === 0 && (
+            <div
+              className={`px-5 py-3 text-xs ${
+                activeField === "origin" ? "border-t" : ""
+              } ${
+                isDark
+                  ? "border-slate-800 text-rose-300"
+                  : "border-slate-100 text-rose-600"
+              }`}
+            >
+              {searchError}
+            </div>
+          )}
+
+          {!searching &&
+            !searchError &&
+            hasSearched &&
+            suggestions.length === 0 &&
+            activeQuery.trim().length >= 2 && (
+              <div
+                className={`px-5 py-3 text-xs ${
+                  activeField === "origin" ? "border-t" : ""
+                } ${
+                  isDark
+                    ? "border-slate-800 text-slate-400"
+                    : "border-slate-100 text-slate-500"
+                }`}
+              >
+                No places found for &ldquo;{activeQuery.trim()}&rdquo;. Try another name or click on the map.
+              </div>
+            )}
         </div>
       )}
 
