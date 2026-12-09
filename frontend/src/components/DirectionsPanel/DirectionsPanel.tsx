@@ -46,53 +46,33 @@ interface Suggestion {
   lon: number;
 }
 
-interface PhotonFeature {
-  properties: {
-    osm_id?: number;
-    name?: string;
-    city?: string;
-    state?: string;
-    country?: string;
-    street?: string;
-  };
-  geometry: {
-    coordinates: [number, number];
-  };
-}
+const clientGeocodeCache = new Map<string, Suggestion[]>();
 
 async function fetchPhotonSuggestions(
   query: string,
   bias: LatLon | null,
   signal?: AbortSignal
 ): Promise<Suggestion[]> {
-  const params = new URLSearchParams({ q: query, limit: "5" });
+  const biasKey = bias ? `${bias.lat.toFixed(1)},${bias.lon.toFixed(1)}` : "";
+  const cacheKey = `${query.toLowerCase()}|${biasKey}`;
+  const cached = clientGeocodeCache.get(cacheKey);
+  if (cached) return cached;
+
+  const params = new URLSearchParams({ q: query });
   if (bias) {
     params.set("lat", String(bias.lat));
     params.set("lon", String(bias.lon));
   }
-  const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
-    signal,
-  });
+  const res = await fetch(`/api/geocode?${params.toString()}`, { signal });
   if (!res.ok) {
     throw new Error(`Search request failed (${res.status})`);
   }
-  const data = await res.json();
-  return (
-    (data.features as PhotonFeature[] | undefined)?.map((f, idx) => {
-      const p = f.properties;
-      const name = p.name || p.street || p.city || query;
-      const subtitle = [p.street, p.city, p.state, p.country]
-        .filter((v, i, arr) => Boolean(v) && v !== name && arr.indexOf(v) === i)
-        .join(", ");
-      return {
-        id: `${p.osm_id ?? idx}-${idx}`,
-        name,
-        subtitle,
-        lat: f.geometry.coordinates[1],
-        lon: f.geometry.coordinates[0],
-      };
-    }) ?? []
-  );
+  const data = (await res.json()) as { results?: Suggestion[] };
+  const results = data.results ?? [];
+  if (results.length > 0) {
+    clientGeocodeCache.set(cacheKey, results);
+  }
+  return results;
 }
 
 export default function DirectionsPanel({
@@ -192,7 +172,7 @@ export default function DirectionsPanel({
           setSearching(false);
         }
       }
-    }, 280);
+    }, 150);
 
     return () => {
       clearTimeout(timer);

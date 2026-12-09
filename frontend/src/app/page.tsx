@@ -12,6 +12,7 @@ import { DirectionsPanel, type LocationPoint } from "@/components/DirectionsPane
 import { CatchupPanel } from "@/components/CatchupPanel";
 import { getCurrentLocation } from "@/lib/geolocation";
 import {
+  fetchAlternatives,
   fetchGraph,
   fetchInterval,
   fetchProfile,
@@ -145,6 +146,26 @@ export default function Home() {
     };
   }, []);
 
+  // Fetch fast OSRM route geometry & turn-by-turn steps immediately (~300ms)
+  useEffect(() => {
+    if (!origin || !destination) {
+      setAlternatives([]);
+      return;
+    }
+    let cancelled = false;
+    fetchAlternatives(origin.lat, origin.lon, destination.lat, destination.lon)
+      .then((alts) => {
+        if (!cancelled) {
+          setAlternatives(alts);
+          setSelectedAltIndex(0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [origin, destination]);
+
   // Load real OSM road network for the selected OD pair, then compute 24h Profile & Interval
   useEffect(() => {
     if (!origin || !destination || !backendConnected) return;
@@ -153,32 +174,42 @@ export default function Home() {
       if (!cancelled) setRoutingLoading(true);
     });
 
-    loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon)
+    loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon, true)
       .then((osmRes) => {
-        if (!cancelled) {
-          setAlternatives(osmRes.alternatives);
-          setSelectedAltIndex(0);
-        }
-        return Promise.all([
+        if (cancelled) return;
+        if (osmRes.stats) setEngineStats(osmRes.stats);
+        setGraphReadySeq((seq) => seq + 1);
+
+        // Fetch profile, interval, and graph in parallel without blocking fetchRoute
+        Promise.all([
           fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
           fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
-          fetchGraph(),
-          fetchStats(),
-        ]);
-      })
-      .then(([prof, iv, g, s]) => {
-        if (cancelled) return;
-        setProfileResult(prof);
-        setIntervalResult(iv);
-        setGraphNodes(g.nodes);
-        setGraphArcs(g.arcs);
-        setEngineStats(s);
-        setGraphReadySeq((seq) => seq + 1);
+        ])
+          .then(([prof, iv]) => {
+            if (cancelled) return;
+            setProfileResult(prof);
+            setIntervalResult(iv);
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setProfileResult(null);
+              setIntervalResult(null);
+            }
+          });
+
+        fetchGraph()
+          .then((g) => {
+            if (cancelled) return;
+            setGraphNodes(g.nodes);
+            setGraphArcs(g.arcs);
+          })
+          .catch(() => {});
       })
       .catch(() => {
         if (!cancelled) {
           setProfileResult(null);
           setIntervalResult(null);
+          setRoutingLoading(false);
         }
       });
     return () => {

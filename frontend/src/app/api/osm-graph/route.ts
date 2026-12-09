@@ -253,6 +253,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid coordinates" }, { status: 400 });
   }
 
+  const mode = searchParams.get("mode");
+  if (mode === "alternatives") {
+    const alternatives = await fetchOsrmAlternatives(srcLat, srcLon, dstLat, dstLon);
+    return NextResponse.json({ ok: true, alternatives });
+  }
+
+  const skipAlts = searchParams.get("skipAlts") === "1";
+
   const spanLat = Math.abs(dstLat - srcLat);
   const spanLon = Math.abs(dstLon - srcLon);
   const pad = Math.max(0.025, Math.min(0.06, Math.max(spanLat, spanLon) * 0.2));
@@ -271,7 +279,9 @@ export async function GET(req: NextRequest) {
   const cacheKey = isIntercity
     ? `od:${srcLat.toFixed(3)},${srcLon.toFixed(3)}->${dstLat.toFixed(3)},${dstLon.toFixed(3)}`
     : `${south.toFixed(2)},${west.toFixed(2)},${north.toFixed(2)},${east.toFixed(2)}:${isWide}`;
-  const altsPromise = fetchOsrmAlternatives(srcLat, srcLon, dstLat, dstLon);
+  const altsPromise = skipAlts
+    ? Promise.resolve([] as AlternativeRoute[])
+    : fetchOsrmAlternatives(srcLat, srcLon, dstLat, dstLon);
 
   const cachedPayload = bboxCache.get(cacheKey);
   if (cachedPayload) {

@@ -94,15 +94,34 @@ export interface OsmLoadResult {
   alternatives: AlternativeRoute[];
 }
 
-export async function loadOsmGraph(
+export async function fetchAlternatives(
   srcLat: number,
   srcLon: number,
   dstLat: number,
   dstLon: number
+): Promise<AlternativeRoute[]> {
+  try {
+    const res = await fetch(
+      `/api/osm-graph?mode=alternatives&srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { alternatives?: AlternativeRoute[] };
+    return data.alternatives ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadOsmGraph(
+  srcLat: number,
+  srcLon: number,
+  dstLat: number,
+  dstLon: number,
+  skipAlts = false
 ): Promise<OsmLoadResult> {
   try {
     const res = await fetch(
-      `/api/osm-graph?srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}`
+      `/api/osm-graph?srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}${skipAlts ? "&skipAlts=1" : ""}`
     );
     if (!res.ok) return { stats: null, alternatives: [] };
     const data = (await res.json()) as {

@@ -16,19 +16,7 @@ export interface SearchBarProps {
   onDirectionsClick?: () => void;
 }
 
-interface PhotonFeature {
-  properties: {
-    osm_id?: number;
-    name?: string;
-    city?: string;
-    state?: string;
-    country?: string;
-    street?: string;
-  };
-  geometry: {
-    coordinates: [number, number]; // [lon, lat]
-  };
-}
+const searchCache = new Map<string, SearchResult[]>();
 
 export default function SearchBar({
   theme,
@@ -53,11 +41,18 @@ export default function SearchBar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Debounced Photon OSM search
+  // Debounced geocoding search
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setResults([]);
+      return;
+    }
+
+    const cached = searchCache.get(trimmed.toLowerCase());
+    if (cached) {
+      setResults(cached);
+      setOpen(cached.length > 0);
       return;
     }
 
@@ -66,27 +61,15 @@ export default function SearchBar({
       setSearching(true);
       try {
         const res = await fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5`,
+          `/api/geocode?q=${encodeURIComponent(trimmed)}`,
           { signal: controller.signal }
         );
         if (!res.ok) return;
-        const data = await res.json();
-        const mapped: SearchResult[] = (data.features as PhotonFeature[] | undefined)?.map(
-          (f, idx) => {
-            const p = f.properties;
-            const name = p.name || p.street || p.city || trimmed;
-            const subtitle = [p.street, p.city, p.state, p.country]
-              .filter((v, i, arr) => Boolean(v) && v !== name && arr.indexOf(v) === i)
-              .join(", ");
-            return {
-              id: `${p.osm_id ?? idx}-${idx}`,
-              name,
-              subtitle,
-              lat: f.geometry.coordinates[1],
-              lon: f.geometry.coordinates[0],
-            };
-          }
-        ) ?? [];
+        const data = (await res.json()) as { results?: SearchResult[] };
+        const mapped = data.results ?? [];
+        if (mapped.length > 0) {
+          searchCache.set(trimmed.toLowerCase(), mapped);
+        }
         setResults(mapped);
         setOpen(mapped.length > 0);
       } catch {
@@ -94,7 +77,7 @@ export default function SearchBar({
       } finally {
         setSearching(false);
       }
-    }, 280);
+    }, 150);
 
     return () => {
       clearTimeout(timer);
