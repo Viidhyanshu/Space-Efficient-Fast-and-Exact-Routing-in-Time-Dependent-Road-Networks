@@ -321,10 +321,8 @@ export default function Home() {
         theme={theme}
         nodes={graphNodes}
         arcs={[]}
-        activePath={selectedAltIndex === 0 ? (routeResult?.nodes ?? []) : []}
-        activeCoordinates={
-          selectedAltIndex > 0 ? alternatives[selectedAltIndex]?.coordinates : undefined
-        }
+        activePath={routeResult?.nodes ?? []}
+        activeCoordinates={alternatives[selectedAltIndex]?.coordinates}
         alternativePaths={alternatives
           .filter((_, idx) => idx !== selectedAltIndex)
           .map((alt) => alt.coordinates)}

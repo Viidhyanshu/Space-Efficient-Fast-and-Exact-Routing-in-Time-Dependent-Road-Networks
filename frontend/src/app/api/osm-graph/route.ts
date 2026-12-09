@@ -116,7 +116,7 @@ async function fetchOsrmAlternatives(
   if (cached) return cached;
 
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${srcLon},${srcLat};${dstLon},${dstLat}?alternatives=true&steps=true&overview=simplified&geometries=geojson`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${srcLon},${srcLat};${dstLon},${dstLat}?alternatives=true&steps=true&overview=full&geometries=geojson`;
     const res = await fetch(url, {
       headers: { "User-Agent": "RouteWise-CATCHUp/1.0", Accept: "application/json" },
       signal: AbortSignal.timeout(12000),
