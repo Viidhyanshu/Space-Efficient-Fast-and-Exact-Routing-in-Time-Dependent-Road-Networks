@@ -76,6 +76,43 @@ int main() {
     assert(compute_min_degree_order(empty_g).empty());
     assert(compute_inertial_nested_dissection_order(empty_g).empty());
 
+    // 4. Barbell graph with 2-node bottleneck: FlowCutter finds small separator
+    TimeDependentGraph barbell;
+    for (NodeId i = 0; i < 9; ++i) {
+        barbell.add_node(0.0, static_cast<double>(i) * 0.001);
+    }
+    barbell.add_node(0.0, 0.05);
+    barbell.add_node(0.0, 0.051);
+    for (NodeId i = 11; i < 20; ++i) {
+        barbell.add_node(0.0, 0.1 + static_cast<double>(i) * 0.001);
+    }
+    for (NodeId i = 0; i < 9; ++i) {
+        for (NodeId j = i + 1; j < 9; ++j) {
+            barbell.add_arc(i, j, prof);
+            barbell.add_arc(j, i, prof);
+        }
+    }
+    for (NodeId i = 11; i < 20; ++i) {
+        for (NodeId j = i + 1; j < 20; ++j) {
+            barbell.add_arc(i, j, prof);
+            barbell.add_arc(j, i, prof);
+        }
+    }
+    barbell.add_arc(8, 9, prof);
+    barbell.add_arc(9, 8, prof);
+    barbell.add_arc(9, 10, prof);
+    barbell.add_arc(10, 9, prof);
+    barbell.add_arc(10, 11, prof);
+    barbell.add_arc(11, 10, prof);
+
+    auto bb_order = compute_inertial_nested_dissection_order(barbell, /*base_threshold=*/4);
+    assert_valid_permutation(bb_order, 20);
+    CCHGraph cch_bb = CCHGraph::build(barbell, bb_order);
+    // Top-level separator must be one of the bridge nodes {8, 9, 10, 11} with minimal fill-in
+    NodeId top = bb_order.back();
+    assert(top >= 8 && top <= 11);
+    assert(cch_bb.num_edges() <= 85);
+
     std::cout << "test_contraction_order passed! (grid_nd_edges=" << cch_nd.num_edges()
               << ", grid_md_edges=" << cch_md.num_edges() << ")\n";
     return 0;
