@@ -40,7 +40,7 @@ void run_grid_benchmark(int rows, int cols) {
               << " | CCH edges=" << cch.num_edges() << "\n"
               << "  Phase 2 (Customize):  " << cust.elapsed_ms << " ms"
               << " | Expansions=" << cust.total_expansions
-              << " (" << exp_kb << " KB @ 16B/exp)\n";
+              << " (" << exp_kb << " KB @ 16B/exp, peak_bps=" << cust.peak_working_breakpoints << ")\n";
 
     // Generate 20 deterministic OD queries
     std::mt19937 rng(12345);

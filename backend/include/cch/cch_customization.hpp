@@ -46,6 +46,7 @@ struct CustomizationStats {
     std::size_t total_expansions = 0;
     std::size_t triangles_evaluated = 0;
     std::size_t triangles_relaxed = 0;
+    std::size_t peak_working_breakpoints = 0;
     double elapsed_ms = 0.0;
 };
 

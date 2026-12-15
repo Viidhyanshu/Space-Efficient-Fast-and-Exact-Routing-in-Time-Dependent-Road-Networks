@@ -84,7 +84,9 @@ int main() {
     g2.add_arc(2, 3, make_sinusoidal_profile(50, 110.0, 35.0, 3.0), true);
 
     CCHGraph cch2 = CCHGraph::build(g2, {1, 2, 0, 3});
-    customize_cch(cch2, g2, /*beta=*/10, /*epsilon=*/1.0);
+    CustomizationStats stats2 = customize_cch(cch2, g2, /*beta=*/10, /*epsilon=*/1.0);
+    assert(stats2.peak_working_breakpoints > 0);
+    assert(stats2.total_expansions > 0);
 
     ArcId cch2_03 = cch2.find_arc(0, 3);
     assert(cch2_03 != INVALID_ARC);

@@ -263,6 +263,11 @@ CustomizationStats customize_cch(CCHGraph& cch,
 
     // Process edges bottom-up in contraction order:
     // for each node u by increasing rank, process all upward arcs (u -> v) (i.e. edge e = {u, v}).
+    std::size_t active_breakpoints = 0;
+    auto state_bps = [](const ArcWorkingState& s) -> std::size_t {
+        return s.lower.complexity() + s.upper.complexity();
+    };
+
     for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
         const NodeId u = cch.node_at_rank(r);
         for (ArcId up_uv : cch.up_out_arcs(u)) {
@@ -275,28 +280,35 @@ CustomizationStats customize_cch(CCHGraph& cch,
             if (cch.arc(up_uv).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(up_uv).orig_arc;
                 states[up_uv] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
+                active_breakpoints += state_bps(states[up_uv]);
                 up_cands.emplace_back(orig, INVALID_ARC);
             }
             if (cch.arc(down_vu).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(down_vu).orig_arc;
                 states[down_vu] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
+                active_breakpoints += state_bps(states[down_vu]);
                 down_cands.emplace_back(orig, INVALID_ARC);
             }
 
             const auto& tris = edge_tris[edge_id];
             for (const auto& tri : tris) {
                 ++stats.triangles_evaluated;
+                const std::size_t before_up = state_bps(states[up_uv]);
                 if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
                                          beta, epsilon)) {
                     up_cands.emplace_back(tri.down_uw, tri.up_wv);
                     ++stats.triangles_relaxed;
                 }
+                active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
+
                 ++stats.triangles_evaluated;
+                const std::size_t before_down = state_bps(states[down_vu]);
                 if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
                                          beta, epsilon)) {
                     down_cands.emplace_back(tri.down_vw, tri.up_wu);
                     ++stats.triangles_relaxed;
                 }
+                active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
             }
 
             if (states[up_uv].relevant) {
@@ -309,12 +321,15 @@ CustomizationStats customize_cch(CCHGraph& cch,
                 ++stats.relevant_arcs;
                 stats.total_expansions += cch.arc(down_vu).expansions.size();
             }
+            stats.peak_working_breakpoints = std::max(stats.peak_working_breakpoints, active_breakpoints);
         }
 
         // Release working PLF memory for all arcs whose last-use rank is r.
         for (ArcId a : release_at_rank[r]) {
+            active_breakpoints -= state_bps(states[a]);
             states[a].lower = TravelTimeProfile{};
             states[a].upper = TravelTimeProfile{};
+            states[a].exact = false;
         }
     }
 
