@@ -13,6 +13,7 @@ CCHGraph CCHGraph::build(const TimeDependentGraph& graph, const std::vector<Node
     CCHGraph cch;
     cch.order_ = order;
     cch.rank_.assign(n, INVALID_NODE);
+    cch.elim_parent_.assign(n, INVALID_NODE);
     for (std::size_t r = 0; r < n; ++r) {
         NodeId u = order[r];
         if (u >= n || cch.rank_[u] != INVALID_NODE) {
@@ -49,6 +50,7 @@ CCHGraph CCHGraph::build(const TimeDependentGraph& graph, const std::vector<Node
                 w_min = nbrs[i];
             }
         }
+        cch.elim_parent_[u] = w_min;
 
         // Propagate remaining upward neighbors to w_min
         for (NodeId v : nbrs) {

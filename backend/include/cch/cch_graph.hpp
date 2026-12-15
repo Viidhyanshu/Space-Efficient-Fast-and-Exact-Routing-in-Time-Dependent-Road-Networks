@@ -90,6 +90,8 @@ public:
     const std::vector<NodeId>& rank() const { return rank_; }
     NodeId node_at_rank(std::size_t r) const { return order_[r]; }
     NodeId rank_of(NodeId u) const { return rank_[u]; }
+    NodeId elim_parent(NodeId u) const { return elim_parent_[u]; }
+    const std::vector<NodeId>& elim_parents() const { return elim_parent_; }
 
     const CCHArc& arc(ArcId id) const { return arcs_[id]; }
     CCHArc& arc(ArcId id) { return arcs_[id]; }
@@ -110,6 +112,7 @@ public:
 private:
     std::vector<NodeId> order_;
     std::vector<NodeId> rank_;
+    std::vector<NodeId> elim_parent_;
     std::vector<CCHArc> arcs_;
     std::vector<std::vector<ArcId>> up_out_;
     std::vector<std::vector<ArcId>> down_in_;
