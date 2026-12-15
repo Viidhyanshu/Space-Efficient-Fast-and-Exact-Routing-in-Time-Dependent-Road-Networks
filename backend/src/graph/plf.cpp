@@ -338,75 +338,100 @@ TravelTimeProfile TravelTimeProfile::link(const TravelTimeProfile& g, const Trav
 
     // Coordinated linear sweep over f_unrolled segments and g_unrolled breakpoints
     std::vector<Breakpoint> result;
-    result.reserve(f_unrolled.size() + g_unrolled.size());
+    link_segments(g_unrolled, f_unrolled, result);
+    if (result.size() > 1 && std::abs(result.back().departure_time - P) <= EPS) {
+        result.pop_back();
+    }
+    return TravelTimeProfile(std::move(result), P);
+}
+
+std::vector<Breakpoint> TravelTimeProfile::slice_interval(Timestamp t_start, Timestamp t_end) const {
+    std::vector<Breakpoint> seg;
+    if (breakpoints_.empty() || t_end < t_start - EPS) {
+        return seg;
+    }
+    if (t_end <= t_start + EPS) {
+        seg.push_back(Breakpoint{t_start, evaluate(t_start)});
+        return seg;
+    }
+
+    seg.push_back(Breakpoint{t_start, evaluate(t_start)});
+    const Timestamp P = period_;
+    const long long k_start = static_cast<long long>(std::floor(t_start / P));
+    const long long k_end = static_cast<long long>(std::floor(t_end / P));
+    for (long long k = k_start; k <= k_end; ++k) {
+        const double offset = static_cast<double>(k) * P;
+        for (const auto& bp : breakpoints_) {
+            const Timestamp t = bp.departure_time + offset;
+            if (t > t_start + EPS && t < t_end - EPS) {
+                seg.push_back(Breakpoint{t, bp.travel_time});
+            }
+        }
+    }
+    seg.push_back(Breakpoint{t_end, evaluate(t_end)});
+    return seg;
+}
+
+void TravelTimeProfile::link_segments(const std::vector<Breakpoint>& g_seg,
+                                      const std::vector<Breakpoint>& f_seg,
+                                      std::vector<Breakpoint>& out) {
+    out.clear();
+    if (f_seg.empty() || g_seg.empty()) return;
+
+    out.reserve(f_seg.size() + g_seg.size());
+    const Timestamp a_start = f_seg.front().departure_time + f_seg.front().travel_time;
 
     size_t j = 0;
-    while (j + 1 < g_unrolled.size() && g_unrolled[j + 1].departure_time <= a_start + EPS) {
+    while (j + 1 < g_seg.size() && g_seg[j + 1].departure_time <= a_start + EPS) {
         ++j;
     }
 
     auto eval_g_at = [&](Timestamp a, size_t& idx) -> Duration {
-        while (idx + 1 < g_unrolled.size() && g_unrolled[idx + 1].departure_time <= a + EPS) {
+        while (idx + 1 < g_seg.size() && g_seg[idx + 1].departure_time <= a + EPS) {
             ++idx;
         }
-        if (idx + 1 >= g_unrolled.size()) {
-            return g_unrolled.back().travel_time;
+        if (idx + 1 >= g_seg.size()) {
+            return g_seg.back().travel_time;
         }
-        return interpolate(a, g_unrolled[idx].departure_time, g_unrolled[idx].travel_time,
-                           g_unrolled[idx + 1].departure_time, g_unrolled[idx + 1].travel_time);
+        if (a <= g_seg[idx].departure_time + EPS) {
+            return g_seg[idx].travel_time;
+        }
+        return interpolate(a, g_seg[idx].departure_time, g_seg[idx].travel_time,
+                           g_seg[idx + 1].departure_time, g_seg[idx + 1].travel_time);
     };
 
-    for (size_t i = 0; i + 1 < f_unrolled.size(); ++i) {
-        const Timestamp t1 = f_unrolled[i].departure_time;
-        const Duration y1 = f_unrolled[i].travel_time;
+    for (size_t i = 0; i + 1 < f_seg.size(); ++i) {
+        const Timestamp t1 = f_seg[i].departure_time;
+        const Duration y1 = f_seg[i].travel_time;
         const Timestamp a1 = t1 + y1;
 
-        const Timestamp t2 = f_unrolled[i + 1].departure_time;
-        const Duration y2 = f_unrolled[i + 1].travel_time;
+        const Timestamp t2 = f_seg[i + 1].departure_time;
+        const Duration y2 = f_seg[i + 1].travel_time;
         const Timestamp a2 = t2 + y2;
 
-        // Emit breakpoint at start of f's segment
-        result.push_back(Breakpoint{t1, y1 + eval_g_at(a1, j)});
+        out.push_back(Breakpoint{t1, y1 + eval_g_at(a1, j)});
 
-        // Emit intermediate breakpoints where arrival time a(tau) crosses g's breakpoints
         if (a2 > a1 + EPS) {
             size_t k = j + 1;
-            while (k < g_unrolled.size() && g_unrolled[k].departure_time < a2 - EPS) {
-                const Timestamp s = g_unrolled[k].departure_time;
+            while (k < g_seg.size() && g_seg[k].departure_time < a2 - EPS) {
+                const Timestamp s = g_seg[k].departure_time;
                 if (s > a1 + EPS) {
                     const double alpha = (s - a1) / (a2 - a1);
                     const Timestamp tau_star = t1 + alpha * (t2 - t1);
                     const Duration f_star = y1 + alpha * (y2 - y1);
-                    result.push_back(Breakpoint{tau_star, f_star + g_unrolled[k].travel_time});
+                    out.push_back(Breakpoint{tau_star, f_star + g_seg[k].travel_time});
                 }
                 ++k;
             }
         }
     }
 
-    // Remove strictly redundant collinear interior breakpoints to keep |g o f| compact
-    if (result.size() >= 3) {
-        std::vector<Breakpoint> compact;
-        compact.reserve(result.size());
-        for (const auto& bp : result) {
-            while (compact.size() >= 2) {
-                const auto& p0 = compact[compact.size() - 2];
-                const auto& p1 = compact[compact.size() - 1];
-                const Duration interp =
-                    interpolate(p1.departure_time, p0.departure_time, p0.travel_time,
-                                bp.departure_time, bp.travel_time);
-                if (std::abs(interp - p1.travel_time) <= 1e-7) {
-                    compact.pop_back();
-                } else {
-                    break;
-                }
-            }
-            compact.push_back(bp);
-        }
-        result = std::move(compact);
-    }
+    // Emit final endpoint of f_seg
+    const Timestamp t_last = f_seg.back().departure_time;
+    const Duration y_last = f_seg.back().travel_time;
+    out.push_back(Breakpoint{t_last, y_last + eval_g_at(t_last + y_last, j)});
 
-    return TravelTimeProfile(std::move(result), P);
+    compact_collinear(out);
 }
 
 MergeResult TravelTimeProfile::merge(const TravelTimeProfile& f,
@@ -431,36 +456,76 @@ MergeResult TravelTimeProfile::merge(const TravelTimeProfile& f,
     const auto g_unrolled = unroll_over_period(g);
 
     std::vector<Breakpoint> merged_pts;
-    merged_pts.reserve(f_unrolled.size() + g_unrolled.size());
     std::vector<DominanceInterval> intervals;
+    merge_segments(f_unrolled, g_unrolled, merged_pts, &intervals);
+    if (merged_pts.size() > 1 && std::abs(merged_pts.back().departure_time - P) <= EPS) {
+        merged_pts.pop_back();
+    }
+    return {TravelTimeProfile(std::move(merged_pts), P), std::move(intervals)};
+}
+
+void TravelTimeProfile::merge_segments(const std::vector<Breakpoint>& f_seg,
+                                       const std::vector<Breakpoint>& g_seg,
+                                       std::vector<Breakpoint>& out,
+                                       std::vector<DominanceInterval>* out_intervals) {
+    out.clear();
+    if (out_intervals) out_intervals->clear();
+    if (f_seg.empty()) {
+        out = g_seg;
+        if (out_intervals && g_seg.size() >= 2) {
+            out_intervals->push_back(DominanceInterval{
+                g_seg.front().departure_time, g_seg.back().departure_time, true});
+        }
+        return;
+    }
+    if (g_seg.empty()) {
+        out = f_seg;
+        if (out_intervals && f_seg.size() >= 2) {
+            out_intervals->push_back(DominanceInterval{
+                f_seg.front().departure_time, f_seg.back().departure_time, false});
+        }
+        return;
+    }
+    if (f_seg.size() == 1 && g_seg.size() == 1) {
+        const bool take_g = g_seg[0].travel_time < f_seg[0].travel_time - EPS;
+        out.push_back(Breakpoint{f_seg[0].departure_time,
+                                 std::min(f_seg[0].travel_time, g_seg[0].travel_time)});
+        (void)take_g;
+        return;
+    }
+
+    out.reserve(f_seg.size() + g_seg.size());
 
     auto push_interval = [&](Timestamp a, Timestamp b, bool take_second) {
-        if (b - a <= EPS) return;
-        if (!intervals.empty() && intervals.back().take_second == take_second &&
-            std::abs(intervals.back().end - a) <= EPS) {
-            intervals.back().end = b;
+        if (!out_intervals || b - a <= EPS) return;
+        if (!out_intervals->empty() && out_intervals->back().take_second == take_second &&
+            std::abs(out_intervals->back().end - a) <= EPS) {
+            out_intervals->back().end = b;
         } else {
-            intervals.push_back(DominanceInterval{a, b, take_second});
+            out_intervals->push_back(DominanceInterval{a, b, take_second});
         }
     };
 
     size_t i = 0;
     size_t j = 0;
-    Timestamp t = 0.0;
+    Timestamp t = std::max(f_seg.front().departure_time, g_seg.front().departure_time);
 
-    while (i + 1 < f_unrolled.size() && j + 1 < g_unrolled.size()) {
+    while (i + 1 < f_seg.size() && f_seg[i + 1].departure_time <= t + EPS) ++i;
+    while (j + 1 < g_seg.size() && g_seg[j + 1].departure_time <= t + EPS) ++j;
+
+    while (i + 1 < f_seg.size() && j + 1 < g_seg.size()) {
         const Timestamp t_next =
-            std::min(f_unrolled[i + 1].departure_time, g_unrolled[j + 1].departure_time);
+            std::min(f_seg[i + 1].departure_time, g_seg[j + 1].departure_time);
 
         if (t_next - t > EPS) {
-            const Duration f0 = interpolate(t, f_unrolled[i].departure_time, f_unrolled[i].travel_time,
-                                            f_unrolled[i + 1].departure_time, f_unrolled[i + 1].travel_time);
-            const Duration f1 = interpolate(t_next, f_unrolled[i].departure_time, f_unrolled[i].travel_time,
-                                            f_unrolled[i + 1].departure_time, f_unrolled[i + 1].travel_time);
-            const Duration g0 = interpolate(t, g_unrolled[j].departure_time, g_unrolled[j].travel_time,
-                                            g_unrolled[j + 1].departure_time, g_unrolled[j + 1].travel_time);
-            const Duration g1 = interpolate(t_next, g_unrolled[j].departure_time, g_unrolled[j].travel_time,
-                                            g_unrolled[j + 1].departure_time, g_unrolled[j + 1].travel_time);
+            const Duration f0 = interpolate(t, f_seg[i].departure_time, f_seg[i].travel_time,
+                                            f_seg[i + 1].departure_time, f_seg[i + 1].travel_time);
+            const Duration f1 = interpolate(t_next, f_seg[i].departure_time, f_seg[i].travel_time,
+                                            f_seg[i + 1].departure_time, f_seg[i + 1].travel_time);
+            const Duration g0 = interpolate(t, g_seg[j].departure_time, g_seg[j].travel_time,
+                                            g_seg[j + 1].departure_time, g_seg[j + 1].travel_time);
+            const Duration g1 = interpolate(t_next, g_seg[j].departure_time, g_seg[j].travel_time,
+                                            g_seg[j + 1].departure_time, g_seg[j + 1].travel_time);
 
             const double d0 = f0 - g0;
             const double d1 = f1 - g1;
@@ -470,28 +535,29 @@ MergeResult TravelTimeProfile::merge(const TravelTimeProfile& f,
                 const Timestamp t_cross = t + alpha * (t_next - t);
                 const Duration y_cross = f0 + alpha * (f1 - f0);
 
-                // First half [t, t_cross]
-                merged_pts.push_back(Breakpoint{t, std::min(f0, g0)});
+                out.push_back(Breakpoint{t, std::min(f0, g0)});
                 push_interval(t, t_cross, g0 < f0 - EPS);
 
-                // Second half [t_cross, t_next]
-                merged_pts.push_back(Breakpoint{t_cross, y_cross});
+                out.push_back(Breakpoint{t_cross, y_cross});
                 push_interval(t_cross, t_next, g1 < f1 - EPS);
             } else {
                 const Duration f_mid = 0.5 * (f0 + f1);
                 const Duration g_mid = 0.5 * (g0 + g1);
-                merged_pts.push_back(Breakpoint{t, std::min(f0, g0)});
+                out.push_back(Breakpoint{t, std::min(f0, g0)});
                 push_interval(t, t_next, g_mid < f_mid - EPS);
             }
         }
 
         t = t_next;
-        if (f_unrolled[i + 1].departure_time <= t + EPS) ++i;
-        if (g_unrolled[j + 1].departure_time <= t + EPS) ++j;
+        if (f_seg[i + 1].departure_time <= t + EPS) ++i;
+        if (g_seg[j + 1].departure_time <= t + EPS) ++j;
     }
 
-    compact_collinear(merged_pts);
-    return {TravelTimeProfile(std::move(merged_pts), P), std::move(intervals)};
+    const Duration f_end = f_seg.back().travel_time;
+    const Duration g_end = g_seg.back().travel_time;
+    out.push_back(Breakpoint{t, std::min(f_end, g_end)});
+
+    compact_collinear(out);
 }
 
 bool TravelTimeProfile::dominates(const TravelTimeProfile& a, const TravelTimeProfile& b) {

@@ -59,6 +59,22 @@ public:
     // Returns true iff a(tau) <= b(tau) for all tau in [0, period) (Section 2.3 pruning).
     static bool dominates(const TravelTimeProfile& a, const TravelTimeProfile& b);
 
+    // Extract unwrapped breakpoints covering [t_start, t_end] (inclusive endpoints).
+    std::vector<Breakpoint> slice_interval(Timestamp t_start, Timestamp t_end) const;
+
+    // Interval-restricted link: links f_seg (on [t_start, t_end]) with g_seg
+    // (covering arrival times of f_seg), writing breakpoints on [t_start, t_end] into `out`.
+    static void link_segments(const std::vector<Breakpoint>& g_seg,
+                              const std::vector<Breakpoint>& f_seg,
+                              std::vector<Breakpoint>& out);
+
+    // Interval-restricted merge: merges f_seg and g_seg (both covering [t_start, t_end]),
+    // writing breakpoints on [t_start, t_end] into `out` and optional dominance intervals.
+    static void merge_segments(const std::vector<Breakpoint>& f_seg,
+                               const std::vector<Breakpoint>& g_seg,
+                               std::vector<Breakpoint>& out,
+                               std::vector<DominanceInterval>* out_intervals = nullptr);
+
     // Douglas-Peucker approximation into tightened lower and upper bound PLFs (Section 2.3).
     ApproximatedProfile approximate_bounds(Duration epsilon = DEFAULT_APPROX_EPSILON) const;
 
