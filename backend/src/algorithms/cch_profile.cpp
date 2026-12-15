@@ -185,7 +185,7 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         return res;
     }
 
-    // Stage 2: Reconstruct exact PLFs for all corridor arcs
+    // Stage 2: Reconstruct exact PLFs for corridor arcs (memoized in ProfileCache)
     const auto t_r0 = Clock::now();
     ProfileCache cache;
     for (ArcId a : corridor.up_arcs) {
@@ -197,194 +197,373 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
     const auto t_r1 = Clock::now();
     res.reconstruct_time_ms = ms_since(t_r0, t_r1);
 
-    // Stage 3: Corridor Contraction & Combine (topological rank order)
+    // Stage 3: Corridor Contraction & Combine into s-t shortcut with unpacking records
     const auto t_k0 = Clock::now();
     std::vector<NodeId> sorted_nodes = corridor.nodes;
     std::sort(sorted_nodes.begin(), sorted_nodes.end(),
               [&](NodeId a, NodeId b) { return cch_.rank_of(a) < cch_.rank_of(b); });
 
     std::unordered_map<NodeId, std::vector<ArcId>> up_out_map;
-    std::unordered_map<NodeId, std::vector<ArcId>> up_in_map;
     for (ArcId a : corridor.up_arcs) {
         up_out_map[cch_.arc(a).from].push_back(a);
-        up_in_map[cch_.arc(a).to].push_back(a);
     }
 
-    std::unordered_map<NodeId, std::vector<ArcId>> down_out_map;
     std::unordered_map<NodeId, std::vector<ArcId>> down_in_map;
     for (ArcId a : corridor.down_arcs) {
-        down_out_map[cch_.arc(a).from].push_back(a);
         down_in_map[cch_.arc(a).to].push_back(a);
     }
 
-    // Forward upward profiles f_{s, u}
-    std::unordered_map<NodeId, TravelTimeProfile> fwd_prof;
-    fwd_prof[source] = TravelTimeProfile::constant(0.0);
+    struct CorridorExp {
+        Timestamp start = 0.0;
+        Timestamp end = DEFAULT_PERIOD;
+        uint32_t first_id = INVALID_ARC;
+        uint32_t second_id = INVALID_ARC;
+        bool is_cch_arc = false;
+
+        bool same_op(const CorridorExp& o) const {
+            return first_id == o.first_id && second_id == o.second_id && is_cch_arc == o.is_cch_arc;
+        }
+    };
+
+    struct CorridorShortcut {
+        TravelTimeProfile profile;
+        std::vector<CorridorExp> exps;
+    };
+
+    std::vector<CorridorShortcut> shortcuts;
+    auto add_cch_shortcut = [&](ArcId cch_arc) -> uint32_t {
+        uint32_t id = static_cast<uint32_t>(shortcuts.size());
+        shortcuts.push_back(CorridorShortcut{
+            cache.at(cch_arc),
+            {CorridorExp{0.0, DEFAULT_PERIOD, cch_arc, INVALID_ARC, true}}
+        });
+        return id;
+    };
+
+    auto link_shortcuts = [&](uint32_t first_id, uint32_t second_id) -> uint32_t {
+        uint32_t id = static_cast<uint32_t>(shortcuts.size());
+        TravelTimeProfile linked = TravelTimeProfile::link(
+            shortcuts[second_id].profile, shortcuts[first_id].profile);
+        shortcuts.push_back(CorridorShortcut{
+            std::move(linked),
+            {CorridorExp{0.0, DEFAULT_PERIOD, first_id, second_id, false}}
+        });
+        return id;
+    };
+
+    auto merge_shortcuts = [&](uint32_t cur_id, uint32_t cand_id) -> uint32_t {
+        auto m = TravelTimeProfile::merge(shortcuts[cur_id].profile, shortcuts[cand_id].profile);
+        bool any_second = false;
+        for (const auto& iv : m.intervals) {
+            if (iv.take_second) {
+                any_second = true;
+                break;
+            }
+        }
+        if (!any_second) return cur_id;
+
+        const auto& e1 = shortcuts[cur_id].exps;
+        const auto& e2 = shortcuts[cand_id].exps;
+        std::vector<CorridorExp> merged_exps;
+
+        // Overlay m.intervals against e1 and e2
+        for (const auto& iv : m.intervals) {
+            const auto& src = iv.take_second ? e2 : e1;
+            for (const auto& se : src) {
+                const Timestamp s = std::max(iv.start, se.start);
+                const Timestamp e = std::min(iv.end, se.end);
+                if (e - s <= EPS) continue;
+                CorridorExp piece{s, e, se.first_id, se.second_id, se.is_cch_arc};
+                if (!merged_exps.empty() && merged_exps.back().same_op(piece) &&
+                    std::abs(merged_exps.back().end - s) <= EPS) {
+                    merged_exps.back().end = e;
+                } else {
+                    merged_exps.push_back(piece);
+                }
+            }
+        }
+
+        uint32_t id = static_cast<uint32_t>(shortcuts.size());
+        shortcuts.push_back(CorridorShortcut{std::move(m.merged), std::move(merged_exps)});
+        return id;
+    };
+
+    std::unordered_map<ArcId, uint32_t> cch_shortcut_id;
+    auto get_cch_shortcut = [&](ArcId a) -> uint32_t {
+        auto it = cch_shortcut_id.find(a);
+        if (it != cch_shortcut_id.end()) return it->second;
+        uint32_t id = add_cch_shortcut(a);
+        cch_shortcut_id.emplace(a, id);
+        return id;
+    };
+
+    // Forward upward contraction from source: s -> u
+    std::unordered_map<NodeId, uint32_t> fwd_sc;
     for (NodeId u : sorted_nodes) {
-        auto fit = fwd_prof.find(u);
-        if (fit == fwd_prof.end()) continue;
-        const TravelTimeProfile fu = fit->second;
+        if (u == source) {
+            auto oit = up_out_map.find(u);
+            if (oit == up_out_map.end()) continue;
+            for (ArcId a : oit->second) {
+                const NodeId v = cch_.arc(a).to;
+                uint32_t cand_id = get_cch_shortcut(a);
+                auto vit = fwd_sc.find(v);
+                if (vit == fwd_sc.end()) {
+                    fwd_sc.emplace(v, cand_id);
+                } else {
+                    vit->second = merge_shortcuts(vit->second, cand_id);
+                }
+            }
+            continue;
+        }
+        auto fit = fwd_sc.find(u);
+        if (fit == fwd_sc.end()) continue;
+        const uint32_t fu_id = fit->second;
         auto oit = up_out_map.find(u);
         if (oit == up_out_map.end()) continue;
-
         for (ArcId a : oit->second) {
             const NodeId v = cch_.arc(a).to;
-            TravelTimeProfile cand = TravelTimeProfile::link(cache.at(a), fu);
-            auto vit = fwd_prof.find(v);
-            if (vit == fwd_prof.end()) {
-                fwd_prof.emplace(v, std::move(cand));
+            uint32_t cand_id = link_shortcuts(fu_id, get_cch_shortcut(a));
+            auto vit = fwd_sc.find(v);
+            if (vit == fwd_sc.end()) {
+                fwd_sc.emplace(v, cand_id);
             } else {
-                vit->second = TravelTimeProfile::merge(vit->second, cand).merged;
+                vit->second = merge_shortcuts(vit->second, cand_id);
             }
         }
     }
 
-    // Backward downward profiles f_{u, t}
-    std::unordered_map<NodeId, TravelTimeProfile> bwd_prof;
-    bwd_prof[target] = TravelTimeProfile::constant(0.0);
+    // Backward downward contraction from target: u -> t
+    std::unordered_map<NodeId, uint32_t> bwd_sc;
     for (NodeId v : sorted_nodes) {
-        auto bit = bwd_prof.find(v);
-        if (bit == bwd_prof.end()) continue;
-        const TravelTimeProfile bv = bit->second;
+        if (v == target) {
+            auto iit = down_in_map.find(v);
+            if (iit == down_in_map.end()) continue;
+            for (ArcId a : iit->second) {
+                const NodeId p = cch_.arc(a).from;
+                uint32_t cand_id = get_cch_shortcut(a);
+                auto pit = bwd_sc.find(p);
+                if (pit == bwd_sc.end()) {
+                    bwd_sc.emplace(p, cand_id);
+                } else {
+                    pit->second = merge_shortcuts(pit->second, cand_id);
+                }
+            }
+            continue;
+        }
+        auto bit = bwd_sc.find(v);
+        if (bit == bwd_sc.end()) continue;
+        const uint32_t bv_id = bit->second;
         auto iit = down_in_map.find(v);
         if (iit == down_in_map.end()) continue;
-
         for (ArcId a : iit->second) {
             const NodeId p = cch_.arc(a).from;
-            TravelTimeProfile cand = TravelTimeProfile::link(bv, cache.at(a));
-            auto pit = bwd_prof.find(p);
-            if (pit == bwd_prof.end()) {
-                bwd_prof.emplace(p, std::move(cand));
+            uint32_t cand_id = link_shortcuts(get_cch_shortcut(a), bv_id);
+            auto pit = bwd_sc.find(p);
+            if (pit == bwd_sc.end()) {
+                bwd_sc.emplace(p, cand_id);
             } else {
-                pit->second = TravelTimeProfile::merge(pit->second, cand).merged;
+                pit->second = merge_shortcuts(pit->second, cand_id);
             }
         }
     }
 
-    // Combine at meeting nodes: f_{m, t} o f_{s, m}
-    TravelTimeProfile total_prof;
+    // Combine at meeting nodes into single s-t shortcut
+    uint32_t st_shortcut_id = INVALID_ARC;
     for (NodeId m : corridor.meeting_nodes) {
-        auto fit = fwd_prof.find(m);
-        auto bit = bwd_prof.find(m);
-        if (fit == fwd_prof.end() || bit == bwd_prof.end()) continue;
-        TravelTimeProfile cand = TravelTimeProfile::link(bit->second, fit->second);
-        if (total_prof.empty()) {
-            total_prof = std::move(cand);
+        if (m == source && m == target) continue;
+        uint32_t cand_id = INVALID_ARC;
+        if (m == source) {
+            auto bit = bwd_sc.find(m);
+            if (bit != bwd_sc.end()) cand_id = bit->second;
+        } else if (m == target) {
+            auto fit = fwd_sc.find(m);
+            if (fit != fwd_sc.end()) cand_id = fit->second;
         } else {
-            total_prof = TravelTimeProfile::merge(total_prof, cand).merged;
+            auto fit = fwd_sc.find(m);
+            auto bit = bwd_sc.find(m);
+            if (fit != fwd_sc.end() && bit != bwd_sc.end()) {
+                cand_id = link_shortcuts(fit->second, bit->second);
+            }
+        }
+        if (cand_id == INVALID_ARC) continue;
+        if (st_shortcut_id == INVALID_ARC) {
+            st_shortcut_id = cand_id;
+        } else {
+            st_shortcut_id = merge_shortcuts(st_shortcut_id, cand_id);
         }
     }
     const auto t_k1 = Clock::now();
     res.contract_time_ms = ms_since(t_k0, t_k1);
 
-    if (total_prof.empty()) {
+    if (st_shortcut_id == INVALID_ARC || shortcuts[st_shortcut_id].profile.empty()) {
         res.total_time_ms = ms_since(t_start, Clock::now());
         return res;
     }
 
     res.found = true;
-    res.travel_time_profile = std::move(total_prof);
+    res.travel_time_profile = shortcuts[st_shortcut_id].profile;
 
-    // Stage 4: Extract path_switches across [0, DEFAULT_PERIOD)
+    // Stage 4: Algorithm 6 (UNPACKPATHS / COMBINE) across [0, DEFAULT_PERIOD)
     const auto t_e0 = Clock::now();
-    auto extract_path_at = [&](Timestamp tau) -> std::vector<NodeId> {
-        const Duration target_tt = res.travel_time_profile.evaluate(tau);
-        NodeId best_m = INVALID_NODE;
-        for (NodeId m : corridor.meeting_nodes) {
-            auto fit = fwd_prof.find(m);
-            auto bit = bwd_prof.find(m);
-            if (fit == fwd_prof.end() || bit == bwd_prof.end()) continue;
-            Duration d1 = fit->second.evaluate(tau);
-            Duration d2 = bit->second.evaluate(tau + d1);
-            if (std::abs((d1 + d2) - target_tt) <= 1e-5) {
-                best_m = m;
-                break;
-            }
-        }
-        if (best_m == INVALID_NODE) return {};
-
-        std::vector<ArcId> rev_up;
-        NodeId cur = best_m;
-        while (cur != source) {
-            Duration cur_d = fwd_prof.at(cur).evaluate(tau);
-            ArcId chosen = INVALID_ARC;
-            auto it = up_in_map.find(cur);
-            if (it != up_in_map.end()) {
-                for (ArcId a : it->second) {
-                    NodeId p = cch_.arc(a).from;
-                    auto pit = fwd_prof.find(p);
-                    if (pit == fwd_prof.end()) continue;
-                    Duration dp = pit->second.evaluate(tau);
-                    Duration da = cache.at(a).evaluate(tau + dp);
-                    if (std::abs((dp + da) - cur_d) <= 1e-5) {
-                        chosen = a;
-                        cur = p;
-                        break;
-                    }
-                }
-            }
-            if (chosen == INVALID_ARC) break;
-            rev_up.push_back(chosen);
-        }
-        std::reverse(rev_up.begin(), rev_up.end());
-
-        std::vector<ArcId> down_seq;
-        cur = best_m;
-        Timestamp cur_tau = tau + fwd_prof.at(best_m).evaluate(tau);
-        while (cur != target) {
-            Duration rem_d = bwd_prof.at(cur).evaluate(cur_tau);
-            ArcId chosen = INVALID_ARC;
-            auto it = down_out_map.find(cur);
-            if (it != down_out_map.end()) {
-                for (ArcId a : it->second) {
-                    NodeId v = cch_.arc(a).to;
-                    auto vit = bwd_prof.find(v);
-                    if (vit == bwd_prof.end()) continue;
-                    Duration da = cache.at(a).evaluate(cur_tau);
-                    Duration dv = vit->second.evaluate(cur_tau + da);
-                    if (std::abs((da + dv) - rem_d) <= 1e-5) {
-                        chosen = a;
-                        cur = v;
-                        cur_tau += da;
-                        break;
-                    }
-                }
-            }
-            if (chosen == INVALID_ARC) break;
-            down_seq.push_back(chosen);
-        }
-
-        std::vector<ArcId> cch_arcs = std::move(rev_up);
-        cch_arcs.insert(cch_arcs.end(), down_seq.begin(), down_seq.end());
-        if (cch_arcs.empty()) return {};
-        return cch_unpack_path(cch_, graph_, cch_arcs, tau).path;
+    struct ArcIntervalPath {
+        Timestamp start = 0.0;
+        Timestamp end = 0.0;
+        std::vector<ArcId> orig_arcs;
     };
 
-    const auto& bps = res.travel_time_profile.breakpoints();
-    std::vector<std::pair<Timestamp, Timestamp>> segments;
-    if (bps.empty() || bps.size() == 1) {
-        segments.emplace_back(0.0, DEFAULT_PERIOD);
-    } else {
-        if (bps[0].departure_time > EPS) {
-            segments.emplace_back(0.0, bps[0].departure_time);
+    auto append_path_iv = [](std::vector<ArcIntervalPath>& out, ArcIntervalPath&& item) {
+        if (item.end - item.start <= EPS) return;
+        if (!out.empty() && out.back().orig_arcs == item.orig_arcs &&
+            std::abs(out.back().end - item.start) <= EPS) {
+            out.back().end = item.end;
+        } else {
+            out.push_back(std::move(item));
         }
-        for (std::size_t i = 0; i + 1 < bps.size(); ++i) {
-            if (bps[i + 1].departure_time - bps[i].departure_time > EPS) {
-                segments.emplace_back(bps[i].departure_time, bps[i + 1].departure_time);
+    };
+
+    auto combine_paths = [&](const std::vector<ArcIntervalPath>& p1,
+                             const std::vector<ArcIntervalPath>& p2,
+                             const TravelTimeProfile& f1,
+                             Timestamp dep_s,
+                             Timestamp dep_e) -> std::vector<ArcIntervalPath> {
+        std::vector<ArcIntervalPath> mapped_p2;
+        mapped_p2.reserve(p2.size());
+        for (const auto& iv2 : p2) {
+            Timestamp ts = std::clamp(f1.departure_for_arrival(iv2.start), dep_s, dep_e);
+            Timestamp te = std::clamp(f1.departure_for_arrival(iv2.end), dep_s, dep_e);
+            if (te > ts + EPS) {
+                mapped_p2.push_back(ArcIntervalPath{ts, te, iv2.orig_arcs});
             }
         }
-        if (DEFAULT_PERIOD - bps.back().departure_time > EPS) {
-            segments.emplace_back(bps.back().departure_time, DEFAULT_PERIOD);
-        }
-    }
 
-    for (const auto& [s_t, e_t] : segments) {
-        Timestamp mid = 0.5 * (s_t + e_t);
-        std::vector<NodeId> p = extract_path_at(mid);
-        if (!res.path_switches.empty() && res.path_switches.back().path == p) {
-            res.path_switches.back().end_time = e_t;
+        std::vector<ArcIntervalPath> out;
+        std::size_t i = 0, j = 0;
+        while (i < p1.size() && j < mapped_p2.size()) {
+            const Timestamp s = std::max(p1[i].start, mapped_p2[j].start);
+            const Timestamp e = std::min(p1[i].end, mapped_p2[j].end);
+            if (e > s + EPS) {
+                std::vector<ArcId> combined = p1[i].orig_arcs;
+                combined.insert(combined.end(), mapped_p2[j].orig_arcs.begin(),
+                                mapped_p2[j].orig_arcs.end());
+                append_path_iv(out, ArcIntervalPath{s, e, std::move(combined)});
+            }
+            if (p1[i].end <= mapped_p2[j].end + EPS) ++i;
+            else ++j;
+        }
+        return out;
+    };
+
+    auto unpack_cch_paths = [&](auto& self_cch, ArcId arc_id, Timestamp t_s, Timestamp t_e)
+        -> std::vector<ArcIntervalPath> {
+        std::vector<ArcIntervalPath> out;
+        if (t_e - t_s <= EPS) return out;
+        const CCHArc& arc = cch_.arc(arc_id);
+        if (arc.expansions.empty()) {
+            if (arc.orig_arc != INVALID_ARC) {
+                append_path_iv(out, ArcIntervalPath{t_s, t_e, {arc.orig_arc}});
+            }
+            return out;
+        }
+
+        const Timestamp P = DEFAULT_PERIOD;
+        const long long k_start = static_cast<long long>(std::floor(t_s / P));
+        const long long k_end = static_cast<long long>(std::floor((t_e - EPS) / P));
+        const std::size_t m = arc.expansions.size();
+
+        for (long long k = k_start; k <= k_end; ++k) {
+            const Timestamp offset = static_cast<double>(k) * P;
+            const Timestamp loc_s = std::max(t_s - offset, 0.0);
+            const Timestamp loc_e = std::min(t_e - offset, P);
+            if (loc_e <= loc_s + EPS) continue;
+
+            auto handle_exp = [&](Timestamp s_l, Timestamp e_l, const Expansion& exp) {
+                if (e_l <= s_l + EPS) return;
+                const Timestamp abs_s = s_l + offset;
+                const Timestamp abs_e = e_l + offset;
+                if (exp.is_original()) {
+                    append_path_iv(out, ArcIntervalPath{abs_s, abs_e, {exp.first_arc}});
+                } else if (exp.is_triangle()) {
+                    auto p1 = self_cch(self_cch, exp.first_arc, abs_s, abs_e);
+                    const TravelTimeProfile& f1 = cch_reconstruct_profile(cch_, graph_, exp.first_arc, cache);
+                    const Timestamp a_s = abs_s + f1.evaluate(abs_s);
+                    const Timestamp a_e = abs_e + f1.evaluate(abs_e);
+                    auto p2 = self_cch(self_cch, exp.second_arc, a_s, a_e);
+                    for (auto& cp : combine_paths(p1, p2, f1, abs_s, abs_e)) {
+                        append_path_iv(out, std::move(cp));
+                    }
+                }
+            };
+
+            if (arc.expansions[0].start_time > EPS) {
+                handle_exp(std::max(loc_s, 0.0), std::min(loc_e, arc.expansions[0].start_time),
+                           arc.expansions.back());
+            }
+            for (std::size_t idx = 0; idx < m; ++idx) {
+                const Timestamp iv_s = arc.expansions[idx].start_time;
+                const Timestamp iv_e = (idx + 1 < m) ? arc.expansions[idx + 1].start_time : P;
+                handle_exp(std::max(loc_s, iv_s), std::min(loc_e, iv_e), arc.expansions[idx]);
+            }
+        }
+        return out;
+    };
+
+    auto unpack_shortcut_paths = [&](auto& self_sc, uint32_t sc_id, Timestamp t_s, Timestamp t_e)
+        -> std::vector<ArcIntervalPath> {
+        std::vector<ArcIntervalPath> out;
+        if (t_e - t_s <= EPS) return out;
+        const Timestamp P = DEFAULT_PERIOD;
+        const long long k_start = static_cast<long long>(std::floor(t_s / P));
+        const long long k_end = static_cast<long long>(std::floor((t_e - EPS) / P));
+        const auto& exps = shortcuts[sc_id].exps;
+
+        for (long long k = k_start; k <= k_end; ++k) {
+            const Timestamp offset = static_cast<double>(k) * P;
+            const Timestamp loc_s = std::max(t_s - offset, 0.0);
+            const Timestamp loc_e = std::min(t_e - offset, P);
+            if (loc_e <= loc_s + EPS) continue;
+
+            for (const auto& exp : exps) {
+                const Timestamp s_l = std::max(loc_s, exp.start);
+                const Timestamp e_l = std::min(loc_e, exp.end);
+                if (e_l <= s_l + EPS) continue;
+                const Timestamp abs_s = s_l + offset;
+                const Timestamp abs_e = e_l + offset;
+
+                if (exp.is_cch_arc) {
+                    for (auto& cp : unpack_cch_paths(unpack_cch_paths, exp.first_id, abs_s, abs_e)) {
+                        append_path_iv(out, std::move(cp));
+                    }
+                } else {
+                    auto p1 = self_sc(self_sc, exp.first_id, abs_s, abs_e);
+                    const TravelTimeProfile& f1 = shortcuts[exp.first_id].profile;
+                    const Timestamp a_s = abs_s + f1.evaluate(abs_s);
+                    const Timestamp a_e = abs_e + f1.evaluate(abs_e);
+                    auto p2 = self_sc(self_sc, exp.second_id, a_s, a_e);
+                    for (auto& cp : combine_paths(p1, p2, f1, abs_s, abs_e)) {
+                        append_path_iv(out, std::move(cp));
+                    }
+                }
+            }
+        }
+        return out;
+    };
+
+    std::vector<ArcIntervalPath> raw_switches =
+        unpack_shortcut_paths(unpack_shortcut_paths, st_shortcut_id, 0.0, DEFAULT_PERIOD);
+
+    for (const auto& sw : raw_switches) {
+        std::vector<NodeId> node_path;
+        if (!sw.orig_arcs.empty()) {
+            node_path.reserve(sw.orig_arcs.size() + 1);
+            node_path.push_back(graph_.arc(sw.orig_arcs[0]).from);
+            for (ArcId a : sw.orig_arcs) {
+                node_path.push_back(graph_.arc(a).to);
+            }
+        }
+        if (!res.path_switches.empty() && res.path_switches.back().path == node_path) {
+            res.path_switches.back().end_time = sw.end;
         } else {
-            res.path_switches.push_back(PathWithValidity{std::move(p), s_t, e_t});
+            res.path_switches.push_back(PathWithValidity{std::move(node_path), sw.start, sw.end});
         }
     }
 

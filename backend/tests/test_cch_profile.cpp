@@ -119,6 +119,20 @@ int main() {
     assert(res_sw.found);
     assert(res_sw.distinct_paths == 2);
 
+    // 3. Verify UNPACKPATHS/COMBINE captures path switches even when merged PLF is collinear/constant
+    TimeDependentGraph g_col(4);
+    g_col.add_arc(0, 1, TravelTimeProfile::constant(50.0), true);
+    g_col.add_arc(1, 3, TravelTimeProfile::constant(50.0), true);
+    g_col.add_arc(0, 2, TravelTimeProfile({{0.0, 80.0}, {30000.0, 40.0}, {60000.0, 80.0}}), true);
+    g_col.add_arc(2, 3, TravelTimeProfile::constant(40.0), true);
+    CCHGraph cch_col = CCHGraph::build(g_col, compute_min_degree_order(g_col));
+    customize_cch(cch_col, g_col);
+    CCHProfile prof_col(cch_col, g_col);
+    auto res_col = prof_col.query(0, 3);
+    assert(res_col.found);
+    assert(res_col.distinct_paths == 2);
+    assert(res_col.path_switches.size() >= 3);
+
     std::cout << "test_cch_profile passed! (diamond_switches=" << res_sw.path_switches.size()
               << ", distinct_paths=" << res_sw.distinct_paths << ")\n";
     return 0;
