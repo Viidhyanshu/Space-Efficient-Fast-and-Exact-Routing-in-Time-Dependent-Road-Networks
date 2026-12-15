@@ -60,7 +60,7 @@ int main() {
     CCHGraph cch_nd = CCHGraph::build(grid, nd_order);
     assert(cch_nd.num_nodes() == N);
     CustomizationStats stats = customize_cch(cch_nd, grid);
-    assert(stats.relevant_arcs == cch_nd.num_arcs());
+    assert(stats.relevant_arcs + stats.precust_pruned_arcs == cch_nd.num_arcs());
 
     // 2. Degenerate coordinates (all 0, 0) fallback to minimum-degree
     TimeDependentGraph no_coords(16);
