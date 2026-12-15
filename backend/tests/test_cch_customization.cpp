@@ -103,6 +103,16 @@ int main() {
         assert(ea.travel_time <= cch2.arc(cch2_03).max_tt + 1e-5);
     }
 
+    // Test perfect precustomization pruning: slow direct arc 0->1 (1000s) dominated by 0->2->1 (20+30=50s)
+    TimeDependentGraph g3(3);
+    g3.add_arc(0, 1, TravelTimeProfile::constant(1000.0), true);
+    g3.add_arc(0, 2, TravelTimeProfile::constant(20.0), true);
+    g3.add_arc(2, 1, TravelTimeProfile::constant(30.0), true);
+    CCHGraph cch3 = CCHGraph::build(g3, {0, 1, 2});
+    CustomizationStats stats3 = customize_cch(cch3, g3);
+    assert(stats3.precust_pruned_arcs >= 1);
+    assert(!cch3.arc(cch3.find_arc(0, 1)).is_relevant());
+
     std::cout << "test_cch_customization passed! (relevant_arcs=" << stats.relevant_arcs
               << ", expansions=" << stats.total_expansions << ")\n";
     return 0;

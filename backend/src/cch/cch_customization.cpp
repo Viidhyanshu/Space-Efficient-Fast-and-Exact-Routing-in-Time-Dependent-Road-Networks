@@ -444,30 +444,53 @@ CustomizationStats customize_cch(CCHGraph& cch,
             }
 
             const auto& tris = edge_tris[edge_id];
-            for (const auto& tri : tris) {
+            // Sort upward and downward candidate triangles by scalar lower-bound sum b_uw + b_wv
+            std::vector<std::size_t> up_order;
+            std::vector<std::size_t> down_order;
+            up_order.reserve(tris.size());
+            down_order.reserve(tris.size());
+            for (std::size_t ti = 0; ti < tris.size(); ++ti) {
+                const auto& tri = tris[ti];
                 if (!arc_pruned[up_uv] && !arc_pruned[tri.down_uw] && !arc_pruned[tri.up_wv] &&
                     pre_min[tri.down_uw] + pre_min[tri.up_wv] <= perf_max[up_uv] + EPS) {
-                    ++stats.triangles_evaluated;
-                    const std::size_t before_up = state_bps(states[up_uv]);
-                    if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
-                                             beta, epsilon)) {
-                        up_cands.emplace_back(tri.down_uw, tri.up_wv);
-                        ++stats.triangles_relaxed;
-                    }
-                    active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
+                    up_order.push_back(ti);
                 }
-
                 if (!arc_pruned[down_vu] && !arc_pruned[tri.down_vw] && !arc_pruned[tri.up_wu] &&
                     pre_min[tri.down_vw] + pre_min[tri.up_wu] <= perf_max[down_vu] + EPS) {
-                    ++stats.triangles_evaluated;
-                    const std::size_t before_down = state_bps(states[down_vu]);
-                    if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
-                                             beta, epsilon)) {
-                        down_cands.emplace_back(tri.down_vw, tri.up_wu);
-                        ++stats.triangles_relaxed;
-                    }
-                    active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
+                    down_order.push_back(ti);
                 }
+            }
+            std::sort(up_order.begin(), up_order.end(), [&](std::size_t a, std::size_t b) {
+                return (pre_min[tris[a].down_uw] + pre_min[tris[a].up_wv]) <
+                       (pre_min[tris[b].down_uw] + pre_min[tris[b].up_wv]);
+            });
+            std::sort(down_order.begin(), down_order.end(), [&](std::size_t a, std::size_t b) {
+                return (pre_min[tris[a].down_vw] + pre_min[tris[a].up_wu]) <
+                       (pre_min[tris[b].down_vw] + pre_min[tris[b].up_wu]);
+            });
+
+            for (std::size_t ti : up_order) {
+                const auto& tri = tris[ti];
+                ++stats.triangles_evaluated;
+                const std::size_t before_up = state_bps(states[up_uv]);
+                if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
+                                         beta, epsilon)) {
+                    up_cands.emplace_back(tri.down_uw, tri.up_wv);
+                    ++stats.triangles_relaxed;
+                }
+                active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
+            }
+
+            for (std::size_t ti : down_order) {
+                const auto& tri = tris[ti];
+                ++stats.triangles_evaluated;
+                const std::size_t before_down = state_bps(states[down_vu]);
+                if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
+                                         beta, epsilon)) {
+                    down_cands.emplace_back(tri.down_vw, tri.up_wu);
+                    ++stats.triangles_relaxed;
+                }
+                active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
             }
 
             if (states[up_uv].relevant) {
