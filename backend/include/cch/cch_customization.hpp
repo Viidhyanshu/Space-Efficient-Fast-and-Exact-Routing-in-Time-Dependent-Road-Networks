@@ -51,7 +51,7 @@ struct CustomizationStats {
 
 // Phase 2: Full CCH Customization (Section 3.3.1).
 // Processes CCH edges bottom-up in contraction order, running Algorithm 1 (LowerTriangleRelax)
-// on all lower triangles and populating min_tt, max_tt, approx_lower, approx_upper, and expansions.
+// on all lower triangles and populating min_tt, max_tt, and expansions.
 CustomizationStats customize_cch(CCHGraph& cch,
                                  const TimeDependentGraph& graph,
                                  std::size_t beta = DEFAULT_APPROX_THRESHOLD_BETA,

@@ -97,8 +97,8 @@ int main() {
         assert(ea.found);
         Duration via_eval = cch_eval(cch2, g2, cch2_03, tau);
         assert(approx_eq(via_eval, ea.travel_time, 1e-4));
-        assert(cch2.arc(cch2_03).approx_lower.evaluate(tau) <= ea.travel_time + 1e-5);
-        assert(ea.travel_time <= cch2.arc(cch2_03).approx_upper.evaluate(tau) + 1e-5);
+        assert(cch2.arc(cch2_03).min_tt <= ea.travel_time + 1e-5);
+        assert(ea.travel_time <= cch2.arc(cch2_03).max_tt + 1e-5);
     }
 
     std::cout << "test_cch_customization passed! (relevant_arcs=" << stats.relevant_arcs

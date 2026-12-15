@@ -44,8 +44,6 @@ struct CCHArc {
     Duration min_tt = INF_TIME;    // Scalar lower bound b_min
     Duration max_tt = INF_TIME;    // Scalar upper bound b_max
     std::vector<Expansion> expansions;
-    TravelTimeProfile approx_lower;
-    TravelTimeProfile approx_upper;
 
     bool is_relevant() const { return min_tt < INF_TIME; }
 };

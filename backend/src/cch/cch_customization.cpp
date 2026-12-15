@@ -106,8 +106,6 @@ void finalize_arc_expansions(CCHGraph& cch,
     const ArcWorkingState& st = states[arc_id];
     cch_arc.min_tt = st.min_tt;
     cch_arc.max_tt = st.max_tt;
-    cch_arc.approx_lower = st.lower;
-    cch_arc.approx_upper = st.upper_or_lower();
     cch_arc.expansions.clear();
 
     if (candidates.size() == 1) {
