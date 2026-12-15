@@ -55,11 +55,30 @@ int main() {
     ProfileCache cache;
     const TravelTimeProfile& rec = cch_reconstruct_profile(cch, g, cch_13, cache);
     assert(!rec.empty());
-    assert(cache.count(cch_10) == 1);
-    assert(cache.count(cch_02) == 1);
-    assert(cache.count(cch_12) == 1);
-    assert(cache.count(cch_23) == 1);
     assert(cache.count(cch_13) == 1);
+
+    // Sub-interval reconstruction matches full reconstruction on [20000, 60000]
+    ProfileCache iv_cache;
+    auto iv_pts = cch_reconstruct_interval(cch, g, cch_13, 20000.0, 60000.0, iv_cache);
+    assert(!iv_pts.empty());
+    assert(approx_eq(iv_pts.front().departure_time, 20000.0));
+    assert(approx_eq(iv_pts.back().departure_time, 60000.0));
+    auto eval_seg = [](const std::vector<Breakpoint>& seg, Timestamp tau) -> Duration {
+        if (tau <= seg.front().departure_time + EPS) return seg.front().travel_time;
+        if (tau >= seg.back().departure_time - EPS) return seg.back().travel_time;
+        for (size_t i = 0; i + 1 < seg.size(); ++i) {
+            if (tau <= seg[i + 1].departure_time + EPS) {
+                const double denom = seg[i + 1].departure_time - seg[i].departure_time;
+                const double alpha = (denom > EPS) ? ((tau - seg[i].departure_time) / denom) : 0.0;
+                return seg[i].travel_time + alpha * (seg[i + 1].travel_time - seg[i].travel_time);
+            }
+        }
+        return seg.back().travel_time;
+    };
+    for (int t = 20000; t <= 60000; t += 500) {
+        Timestamp tau = static_cast<Timestamp>(t);
+        assert(approx_eq(eval_seg(iv_pts, tau), exact_merge.merged.evaluate(tau)));
+    }
 
     // Verify point-by-point agreement with both exact_merge and cch_eval across 24 hours
     for (int t = 0; t < 86400; t += 60) {

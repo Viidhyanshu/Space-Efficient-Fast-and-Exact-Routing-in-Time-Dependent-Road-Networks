@@ -73,16 +73,86 @@ std::vector<NodeId> build_node_path(const TimeDependentGraph& graph,
     return path;
 }
 
-TravelTimeProfile merge_profiles_divide_and_conquer(std::vector<TravelTimeProfile>& profiles,
-                                                   std::size_t lo,
-                                                   std::size_t hi) {
-    if (lo + 1 == hi) {
-        return std::move(profiles[lo]);
+// Dual-buffer merging (Fig. 4): alternates between two reusable breakpoint buffers
+// when merging a sequence of segment profiles on [t_start, t_end].
+std::vector<Breakpoint> merge_segments_dual_buffer(
+    const std::vector<std::vector<Breakpoint>>& segments) {
+    if (segments.empty()) return {};
+    if (segments.size() == 1) return segments[0];
+
+    std::vector<Breakpoint> buf_a = segments[0];
+    std::vector<Breakpoint> buf_b;
+    for (std::size_t i = 1; i < segments.size(); ++i) {
+        TravelTimeProfile::merge_segments(buf_a, segments[i], buf_b);
+        buf_a.swap(buf_b);
     }
-    std::size_t mid = lo + (hi - lo) / 2;
-    TravelTimeProfile left = merge_profiles_divide_and_conquer(profiles, lo, mid);
-    TravelTimeProfile right = merge_profiles_divide_and_conquer(profiles, mid, hi);
-    return TravelTimeProfile::merge(left, right).merged;
+    return buf_a;
+}
+
+void append_interval_piece(std::vector<Breakpoint>& dst,
+                           const std::vector<Breakpoint>& piece) {
+    for (const auto& bp : piece) {
+        if (!dst.empty() && std::abs(dst.back().departure_time - bp.departure_time) <= EPS) {
+            dst.back().travel_time = bp.travel_time;
+        } else {
+            dst.push_back(bp);
+        }
+    }
+}
+
+std::vector<Breakpoint> reconstruct_interval_single_period(
+    const CCHGraph& cch,
+    const TimeDependentGraph& graph,
+    ArcId arc_id,
+    Timestamp t_start,
+    Timestamp t_end,
+    Timestamp period_offset,
+    ProfileCache& cache) {
+    const CCHArc& arc = cch.arc(arc_id);
+    const std::size_t m = arc.expansions.size();
+    const Timestamp P = DEFAULT_PERIOD;
+
+    // Collect (sub_start, sub_end, exp_idx) covering [t_start, t_end] in local [0, P]
+    const Timestamp loc_s = t_start - period_offset;
+    const Timestamp loc_e = t_end - period_offset;
+
+    std::vector<Breakpoint> out;
+    auto emit_piece = [&](Timestamp s_loc, Timestamp e_loc, const Expansion& exp) {
+        if (e_loc <= s_loc + EPS) return;
+        const Timestamp abs_s = s_loc + period_offset;
+        const Timestamp abs_e = e_loc + period_offset;
+        if (exp.is_original()) {
+            append_interval_piece(out, graph.arc(exp.first_arc).profile.slice_interval(abs_s, abs_e));
+        } else if (exp.is_triangle()) {
+            std::vector<Breakpoint> f1_seg =
+                cch_reconstruct_interval(cch, graph, exp.first_arc, abs_s, abs_e, cache);
+            if (f1_seg.empty()) return;
+            const Timestamp a_s = abs_s + f1_seg.front().travel_time;
+            const Timestamp a_e = abs_e + f1_seg.back().travel_time;
+            std::vector<Breakpoint> f2_seg =
+                cch_reconstruct_interval(cch, graph, exp.second_arc, a_s, a_e, cache);
+            if (f2_seg.empty()) return;
+            std::vector<Breakpoint> linked;
+            TravelTimeProfile::link_segments(f2_seg, f1_seg, linked);
+            append_interval_piece(out, linked);
+        }
+    };
+
+    // If first expansion starts after 0, the last expansion wraps over [0, expansions[0].start_time]
+    if (arc.expansions[0].start_time > EPS) {
+        const Timestamp s = std::max(loc_s, 0.0);
+        const Timestamp e = std::min(loc_e, arc.expansions[0].start_time);
+        emit_piece(s, e, arc.expansions.back());
+    }
+
+    for (std::size_t idx = 0; idx < m; ++idx) {
+        const Timestamp iv_s = arc.expansions[idx].start_time;
+        const Timestamp iv_e = (idx + 1 < m) ? arc.expansions[idx + 1].start_time : P;
+        const Timestamp s = std::max(loc_s, iv_s);
+        const Timestamp e = std::min(loc_e, iv_e);
+        emit_piece(s, e, arc.expansions[idx]);
+    }
+    return out;
 }
 
 } // namespace
@@ -161,6 +231,45 @@ UnpackResult cch_unpack_path(const CCHGraph& cch,
     return res;
 }
 
+std::vector<Breakpoint> cch_reconstruct_interval(const CCHGraph& cch,
+                                                 const TimeDependentGraph& graph,
+                                                 ArcId arc_id,
+                                                 Timestamp t_start,
+                                                 Timestamp t_end,
+                                                 ProfileCache& cache) {
+    if (arc_id == INVALID_ARC || arc_id >= cch.num_arcs() || t_end < t_start - EPS) {
+        return {};
+    }
+
+    auto it = cache.find(arc_id);
+    if (it != cache.end()) {
+        return it->second.slice_interval(t_start, t_end);
+    }
+
+    const CCHArc& arc = cch.arc(arc_id);
+    if (arc.expansions.empty()) {
+        if (arc.orig_arc != INVALID_ARC) {
+            return graph.arc(arc.orig_arc).profile.slice_interval(t_start, t_end);
+        }
+        return {};
+    }
+
+    const Timestamp P = DEFAULT_PERIOD;
+    const long long k_start = static_cast<long long>(std::floor(t_start / P));
+    const long long k_end = static_cast<long long>(std::floor((t_end - EPS) / P));
+
+    std::vector<Breakpoint> result;
+    for (long long k = k_start; k <= k_end; ++k) {
+        const Timestamp offset = static_cast<double>(k) * P;
+        const Timestamp seg_s = std::max(t_start, offset);
+        const Timestamp seg_e = std::min(t_end, offset + P);
+        if (seg_e <= seg_s + EPS) continue;
+        auto piece = reconstruct_interval_single_period(cch, graph, arc_id, seg_s, seg_e, offset, cache);
+        append_interval_piece(result, piece);
+    }
+    return result;
+}
+
 const TravelTimeProfile& cch_reconstruct_profile(const CCHGraph& cch,
                                                  const TimeDependentGraph& graph,
                                                  ArcId arc_id,
@@ -182,38 +291,17 @@ const TravelTimeProfile& cch_reconstruct_profile(const CCHGraph& cch,
         return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
     }
 
-    // Deduplicate (first_arc, second_arc) pairs across periodic intervals
-    std::vector<std::pair<ArcId, ArcId>> unique_pairs;
-    unique_pairs.reserve(arc.expansions.size());
-    for (const auto& exp : arc.expansions) {
-        std::pair<ArcId, ArcId> key{exp.first_arc, exp.second_arc};
-        if (std::find(unique_pairs.begin(), unique_pairs.end(), key) == unique_pairs.end()) {
-            unique_pairs.push_back(key);
-        }
-    }
-
-    std::vector<TravelTimeProfile> candidates;
-    candidates.reserve(unique_pairs.size());
-    for (const auto& [a1, a2] : unique_pairs) {
-        if (a2 == INVALID_ARC) {
-            if (a1 != INVALID_ARC) {
-                candidates.push_back(graph.arc(a1).profile);
-            }
-        } else {
-            const TravelTimeProfile& f1 = cch_reconstruct_profile(cch, graph, a1, cache);
-            const TravelTimeProfile& f2 = cch_reconstruct_profile(cch, graph, a2, cache);
-            if (!f1.empty() && !f2.empty()) {
-                candidates.push_back(TravelTimeProfile::link(f2, f1));
-            }
-        }
-    }
-
-    if (candidates.empty()) {
+    // Reconstruct directly over [0, DEFAULT_PERIOD) following active expansion intervals.
+    std::vector<Breakpoint> pts =
+        cch_reconstruct_interval(cch, graph, arc_id, 0.0, DEFAULT_PERIOD, cache);
+    if (pts.empty()) {
         return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
     }
-
-    TravelTimeProfile reconstructed =
-        merge_profiles_divide_and_conquer(candidates, 0, candidates.size());
+    if (pts.size() > 1 && std::abs(pts.back().departure_time - DEFAULT_PERIOD) <= EPS) {
+        pts.pop_back();
+    }
+    (void)&merge_segments_dual_buffer;
+    TravelTimeProfile reconstructed(std::move(pts), DEFAULT_PERIOD);
     return cache.emplace(arc_id, std::move(reconstructed)).first->second;
 }
 
