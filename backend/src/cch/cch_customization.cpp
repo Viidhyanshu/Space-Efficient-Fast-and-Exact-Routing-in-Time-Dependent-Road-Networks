@@ -233,6 +233,34 @@ CustomizationStats customize_cch(CCHGraph& cch,
     const std::size_t num_arcs = cch.num_arcs();
     std::vector<ArcWorkingState> states(num_arcs);
 
+    // Precompute the last rank r at which each arc's working state is needed,
+    // plus cached lower triangles per edge so we don't recompute them.
+    const std::size_t num_edges = cch.num_edges();
+    std::vector<std::vector<LowerTriangle>> edge_tris(num_edges);
+    std::vector<std::size_t> last_use_rank(num_arcs, 0);
+    for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
+        const NodeId u = cch.node_at_rank(r);
+        for (ArcId up_uv : cch.up_out_arcs(u)) {
+            const std::size_t edge_id = CCHGraph::edge_of(up_uv);
+            const ArcId down_vu = CCHGraph::down_arc(edge_id);
+            last_use_rank[up_uv] = std::max(last_use_rank[up_uv], r);
+            last_use_rank[down_vu] = std::max(last_use_rank[down_vu], r);
+
+            edge_tris[edge_id] = cch.lower_triangles(edge_id);
+            for (const auto& tri : edge_tris[edge_id]) {
+                last_use_rank[tri.down_uw] = std::max(last_use_rank[tri.down_uw], r);
+                last_use_rank[tri.up_wv] = std::max(last_use_rank[tri.up_wv], r);
+                last_use_rank[tri.down_vw] = std::max(last_use_rank[tri.down_vw], r);
+                last_use_rank[tri.up_wu] = std::max(last_use_rank[tri.up_wu], r);
+            }
+        }
+    }
+
+    std::vector<std::vector<ArcId>> release_at_rank(cch.num_nodes());
+    for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
+        release_at_rank[last_use_rank[a]].push_back(a);
+    }
+
     // Process edges bottom-up in contraction order:
     // for each node u by increasing rank, process all upward arcs (u -> v) (i.e. edge e = {u, v}).
     for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
@@ -255,7 +283,7 @@ CustomizationStats customize_cch(CCHGraph& cch,
                 down_cands.emplace_back(orig, INVALID_ARC);
             }
 
-            const auto tris = cch.lower_triangles(edge_id);
+            const auto& tris = edge_tris[edge_id];
             for (const auto& tri : tris) {
                 ++stats.triangles_evaluated;
                 if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
@@ -281,6 +309,12 @@ CustomizationStats customize_cch(CCHGraph& cch,
                 ++stats.relevant_arcs;
                 stats.total_expansions += cch.arc(down_vu).expansions.size();
             }
+        }
+
+        // Release working PLF memory for all arcs whose last-use rank is r.
+        for (ArcId a : release_at_rank[r]) {
+            states[a].lower = TravelTimeProfile{};
+            states[a].upper = TravelTimeProfile{};
         }
     }
 
