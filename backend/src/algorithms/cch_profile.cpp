@@ -336,6 +336,10 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         return id;
     };
 
+    // Track tightest upper bound per node during forward/backward contraction
+    std::unordered_map<NodeId, Duration> fwd_best_max;
+    std::unordered_map<NodeId, Duration> bwd_best_max;
+
     // Forward upward contraction from source: s -> u
     std::unordered_map<NodeId, uint32_t> fwd_sc;
     for (NodeId u : sorted_nodes) {
@@ -344,12 +348,18 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
             if (oit == up_out_map.end()) continue;
             for (ArcId a : oit->second) {
                 const NodeId v = cch_.arc(a).to;
+                const Duration cand_min = cch_.arc(a).min_tt;
+                auto bmit = fwd_best_max.find(v);
+                if (bmit != fwd_best_max.end() && cand_min > bmit->second + EPS) continue;
+
                 uint32_t cand_id = get_cch_shortcut(a);
                 auto vit = fwd_sc.find(v);
                 if (vit == fwd_sc.end()) {
                     fwd_sc.emplace(v, cand_id);
+                    fwd_best_max[v] = shortcuts[cand_id].max_tt;
                 } else {
                     vit->second = merge_shortcuts(vit->second, cand_id);
+                    fwd_best_max[v] = std::min(fwd_best_max[v], shortcuts[vit->second].max_tt);
                 }
             }
             continue;
@@ -361,12 +371,18 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         if (oit == up_out_map.end()) continue;
         for (ArcId a : oit->second) {
             const NodeId v = cch_.arc(a).to;
+            const Duration cand_min = shortcuts[fu_id].min_tt + cch_.arc(a).min_tt;
+            auto bmit = fwd_best_max.find(v);
+            if (bmit != fwd_best_max.end() && cand_min > bmit->second + EPS) continue;
+
             uint32_t cand_id = link_shortcuts(fu_id, get_cch_shortcut(a));
             auto vit = fwd_sc.find(v);
             if (vit == fwd_sc.end()) {
                 fwd_sc.emplace(v, cand_id);
+                fwd_best_max[v] = shortcuts[cand_id].max_tt;
             } else {
                 vit->second = merge_shortcuts(vit->second, cand_id);
+                fwd_best_max[v] = std::min(fwd_best_max[v], shortcuts[vit->second].max_tt);
             }
         }
     }
@@ -379,12 +395,18 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
             if (iit == down_in_map.end()) continue;
             for (ArcId a : iit->second) {
                 const NodeId p = cch_.arc(a).from;
+                const Duration cand_min = cch_.arc(a).min_tt;
+                auto bmit = bwd_best_max.find(p);
+                if (bmit != bwd_best_max.end() && cand_min > bmit->second + EPS) continue;
+
                 uint32_t cand_id = get_cch_shortcut(a);
                 auto pit = bwd_sc.find(p);
                 if (pit == bwd_sc.end()) {
                     bwd_sc.emplace(p, cand_id);
+                    bwd_best_max[p] = shortcuts[cand_id].max_tt;
                 } else {
                     pit->second = merge_shortcuts(pit->second, cand_id);
+                    bwd_best_max[p] = std::min(bwd_best_max[p], shortcuts[pit->second].max_tt);
                 }
             }
             continue;
@@ -396,12 +418,18 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         if (iit == down_in_map.end()) continue;
         for (ArcId a : iit->second) {
             const NodeId p = cch_.arc(a).from;
+            const Duration cand_min = cch_.arc(a).min_tt + shortcuts[bv_id].min_tt;
+            auto bmit = bwd_best_max.find(p);
+            if (bmit != bwd_best_max.end() && cand_min > bmit->second + EPS) continue;
+
             uint32_t cand_id = link_shortcuts(get_cch_shortcut(a), bv_id);
             auto pit = bwd_sc.find(p);
             if (pit == bwd_sc.end()) {
                 bwd_sc.emplace(p, cand_id);
+                bwd_best_max[p] = shortcuts[cand_id].max_tt;
             } else {
                 pit->second = merge_shortcuts(pit->second, cand_id);
+                bwd_best_max[p] = std::min(bwd_best_max[p], shortcuts[pit->second].max_tt);
             }
         }
     }
