@@ -91,6 +91,21 @@ int main() {
         }
     }
 
+    // Verify one-level lazy unpacking on deeply nested approximated shortcuts (beta=4)
+    CCHGraph cch_approx = CCHGraph::build(g, order);
+    customize_cch(cch_approx, g, /*beta=*/4, /*epsilon=*/1.0);
+    CCHEarliestArrival cch_ea_approx(cch_approx, g);
+    for (const auto& [s, t] : pairs) {
+        for (int dep = 0; dep < 86400; dep += 10800) {
+            Timestamp tau = static_cast<Timestamp>(dep);
+            auto r_cch = cch_ea_approx.query(s, t, tau);
+            auto r_dijk = dijk.query(s, t, tau);
+            assert(r_cch.found == r_dijk.found && r_cch.found);
+            assert(approx_eq(r_cch.travel_time, r_dijk.travel_time));
+            assert(approx_eq(g.eval_path(r_cch.path, tau), r_cch.travel_time));
+        }
+    }
+
     std::cout << "test_cch_ea passed!\n";
     return 0;
 }
