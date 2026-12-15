@@ -1,6 +1,6 @@
 # RouteWise — CATCHUp Time-Dependent Routing Engine
 
-A full-stack C++20 and Next.js implementation of **CATCHUp** (*Customizable Contraction Hierarchies for Time-Dependent Road Networks*), strictly following the research paper:
+A full-stack C++20 and Next.js implementation of **CATCHUp** (*Customizable Approximated Time-dependent Contraction Hierarchies through Unpacking*), based on the research paper:
 
 > **Space-Efficient, Fast and Exact Routing in Time-Dependent Road Networks**  
 > Ben Strasser, Dorothea Wagner, Tim Zeitz (2021)
@@ -11,15 +11,15 @@ A full-stack C++20 and Next.js implementation of **CATCHUp** (*Customizable Cont
 
 | Component | Paper Section | Implementation |
 | --- | --- | --- |
-| Periodic PLF (`Breakpoint` 16B, `evaluate`, `is_fifo`, `enforce_fifo`, `link`, `merge`, `departure_for_arrival`, `approximate_bounds`) | §2.1, §2.3, Fig. 10 | [`backend/include/graph/plf.hpp`](backend/include/graph/plf.hpp), [`backend/src/graph/plf.cpp`](backend/src/graph/plf.cpp) |
+| Periodic PLF (`Breakpoint` 16B, `evaluate`, `is_fifo`, `enforce_fifo`, `link`, `merge`, `departure_for_arrival`, `approximate_bounds`) | §2.1, §2.3 | [`backend/include/graph/plf.hpp`](backend/include/graph/plf.hpp), [`backend/src/graph/plf.cpp`](backend/src/graph/plf.cpp) |
 | Time-Dependent Graph & `EVAL` | §2.1 | [`backend/include/graph/td_graph.hpp`](backend/include/graph/td_graph.hpp), [`backend/src/graph/td_graph.cpp`](backend/src/graph/td_graph.cpp) |
 | `TD-Dijkstra` & `TD-Profile-Dijkstra` Oracles | §2.1 | [`backend/src/algorithms/td_dijkstra.cpp`](backend/src/algorithms/td_dijkstra.cpp), [`backend/src/algorithms/td_profile_dijkstra.cpp`](backend/src/algorithms/td_profile_dijkstra.cpp) |
-| 16-byte `Expansion` Triples & `CCHGraph` Supergraph | §2.2, §3.1 | [`backend/include/cch/cch_graph.hpp`](backend/include/cch/cch_graph.hpp), [`backend/src/cch/cch_graph.cpp`](backend/src/cch/cch_graph.cpp) |
-| Phase 1: Minimum-Degree & Inertial Nested Dissection | §2.2 | [`backend/src/cch/contraction_order.cpp`](backend/src/cch/contraction_order.cpp) |
-| Phase 2: Algorithm 1 (`LowerTriangleRelax`) & `customize_cch` | §3.3.1 | [`backend/src/cch/cch_customization.cpp`](backend/src/cch/cch_customization.cpp) |
-| Algorithms 2–4 (`Eval`, `Unpack`, `ReconstructTravelTimeFunction`) | §3.1, §3.3.2 | [`backend/src/cch/cch_ops.cpp`](backend/src/cch/cch_ops.cpp) |
-| Phase 3: `CCH-EA` Earliest-Arrival Query | §3.2 | [`backend/src/algorithms/cch_ea.cpp`](backend/src/algorithms/cch_ea.cpp) |
-| Phase 3: `CCH-Profile` (Corridor, Contract/Combine, Extract) & `CCH-Interval` | §2.4.2, §3.3.2 | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
+| 16-byte `Expansion` Triples & `CCHGraph` Supergraph | §2.2 | [`backend/include/cch/cch_graph.hpp`](backend/include/cch/cch_graph.hpp), [`backend/src/cch/cch_graph.cpp`](backend/src/cch/cch_graph.cpp) |
+| Phase 1: Minimum-Degree & Flow-Based Inertial Nested Dissection | §2.2 | [`backend/src/cch/contraction_order.cpp`](backend/src/cch/contraction_order.cpp) |
+| Phase 2: Precustomization, Algorithm 1 (`LowerTriangleRelax`), & Parallel `customize_cch` | §2.3 (Algs 1, 5) | [`backend/src/cch/cch_customization.cpp`](backend/src/cch/cch_customization.cpp) |
+| Algorithms 2–4 (`Eval`, `Unpack`, Interval `ReconstructTravelTimeFunction`) | §2.3–§2.4 (Algs 2–4) | [`backend/src/cch/cch_ops.cpp`](backend/src/cch/cch_ops.cpp) |
+| Phase 3: `CCH-EA` Query (Elimination-Tree Corridor, A\*, Lazy Unpacking) | §2.4.1 | [`backend/src/algorithms/cch_ea.cpp`](backend/src/algorithms/cch_ea.cpp) |
+| Phase 3: `CCH-Profile` (Elimination-Tree Corridor, Shortcut Contraction, Alg 6 `UNPACKPATHS`/`COMBINE`) & `CCH-Interval` | §2.4.2 (Alg 6) | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
 | HTTP Server & `RoutingEngine` Facade | — | [`backend/src/api/routing_engine.cpp`](backend/src/api/routing_engine.cpp), [`backend/src/api/http_server.cpp`](backend/src/api/http_server.cpp) |
 | Interactive MapLibre GL JS Frontend | — | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx), [`frontend/src/components/CatchupPanel/CatchupPanel.tsx`](frontend/src/components/CatchupPanel/CatchupPanel.tsx) |
 
