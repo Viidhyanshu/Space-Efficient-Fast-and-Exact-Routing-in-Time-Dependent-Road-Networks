@@ -60,6 +60,22 @@ int main() {
     assert(TravelTimeProfile::dominates(res.merged, f));
     assert(TravelTimeProfile::dominates(res.merged, g));
 
+    // 3. Interval-sliced merge over [10000, 50000]
+    const Timestamp t0 = 10000.0;
+    const Timestamp t1 = 50000.0;
+    auto f_seg = f.slice_interval(t0, t1);
+    auto g_seg = g.slice_interval(t0, t1);
+    std::vector<Breakpoint> merged_seg;
+    std::vector<DominanceInterval> seg_ivs;
+    TravelTimeProfile::merge_segments(f_seg, g_seg, merged_seg, &seg_ivs);
+    assert(!merged_seg.empty());
+    assert(approx_eq(merged_seg.front().departure_time, t0));
+    assert(approx_eq(merged_seg.back().departure_time, t1));
+    assert(seg_ivs.size() == 3);
+    assert(approx_eq(seg_ivs[0].start, t0) && approx_eq(seg_ivs[0].end, 11520.0) && !seg_ivs[0].take_second);
+    assert(approx_eq(seg_ivs[1].start, 11520.0) && approx_eq(seg_ivs[1].end, 46080.0) && seg_ivs[1].take_second);
+    assert(approx_eq(seg_ivs[2].start, 46080.0) && approx_eq(seg_ivs[2].end, t1) && !seg_ivs[2].take_second);
+
     std::cout << "test_plf_merge passed!\n";
     return 0;
 }

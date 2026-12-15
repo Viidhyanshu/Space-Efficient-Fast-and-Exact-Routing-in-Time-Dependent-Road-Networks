@@ -71,6 +71,35 @@ int main() {
     });
     verify_link_exact(g, flat_arr);
 
+    // 4. Interval-sliced linking over sub-intervals (including wrap-around arrival window)
+    auto eval_seg = [](const std::vector<Breakpoint>& seg, Timestamp tau) -> Duration {
+        assert(!seg.empty());
+        if (tau <= seg.front().departure_time + EPS) return seg.front().travel_time;
+        if (tau >= seg.back().departure_time - EPS) return seg.back().travel_time;
+        for (size_t i = 0; i + 1 < seg.size(); ++i) {
+            if (tau <= seg[i + 1].departure_time + EPS) {
+                const double denom = seg[i + 1].departure_time - seg[i].departure_time;
+                const double alpha = (denom > EPS) ? ((tau - seg[i].departure_time) / denom) : 0.0;
+                return seg[i].travel_time + alpha * (seg[i + 1].travel_time - seg[i].travel_time);
+            }
+        }
+        return seg.back().travel_time;
+    };
+
+    const Timestamp t0 = 26000.0;
+    const Timestamp t1 = 40000.0;
+    auto f_seg = f.slice_interval(t0, t1);
+    auto g_seg = g.slice_interval(t0 + f.evaluate(t0), t1 + f.evaluate(t1));
+    std::vector<Breakpoint> linked_seg;
+    TravelTimeProfile::link_segments(g_seg, f_seg, linked_seg);
+    assert(!linked_seg.empty());
+    assert(approx_eq(linked_seg.front().departure_time, t0));
+    assert(approx_eq(linked_seg.back().departure_time, t1));
+    for (Timestamp tau = t0; tau <= t1; tau += 100.0) {
+        const Duration expected = f.evaluate(tau) + g.evaluate(tau + f.evaluate(tau));
+        assert(approx_eq(eval_seg(linked_seg, tau), expected));
+    }
+
     std::cout << "test_plf_link passed!\n";
     return 0;
 }
