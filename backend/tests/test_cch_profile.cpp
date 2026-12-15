@@ -133,6 +133,21 @@ int main() {
     assert(res_col.distinct_paths == 2);
     assert(res_col.path_switches.size() >= 3);
 
+    // 4. Verify dominated corridor branch is pruned cleanly by scalar bounds
+    TimeDependentGraph g_pruned(4);
+    g_pruned.add_arc(0, 1, make_rush_profile(30.0, 20.0, 0.0), true);
+    g_pruned.add_arc(1, 3, make_rush_profile(40.0, 15.0, 1.0), true);
+    g_pruned.add_arc(0, 2, make_rush_profile(500.0, 100.0, 0.5), true);
+    g_pruned.add_arc(2, 3, make_rush_profile(500.0, 100.0, 1.5), true);
+    CCHGraph cch_pruned = CCHGraph::build(g_pruned, compute_min_degree_order(g_pruned));
+    customize_cch(cch_pruned, g_pruned);
+    CCHProfile prof_pruned(cch_pruned, g_pruned);
+    auto res_pruned = prof_pruned.query(0, 3);
+    assert(res_pruned.found);
+    assert(res_pruned.distinct_paths == 1);
+    assert(res_pruned.path_switches.size() == 1);
+    assert((res_pruned.path_switches[0].path == std::vector<NodeId>{0, 1, 3}));
+
     std::cout << "test_cch_profile passed! (diamond_switches=" << res_sw.path_switches.size()
               << ", distinct_paths=" << res_sw.distinct_paths << ")\n";
     return 0;
