@@ -344,6 +344,71 @@ CustomizationStats customize_cch(CCHGraph& cch,
         }
     }
 
+    // Scalar-bound precustomization:
+    // 1. Basic bottom-up pass computing [pre_min, pre_max] for every arc.
+    std::vector<Duration> pre_min(num_arcs, INF_TIME);
+    std::vector<Duration> pre_max(num_arcs, INF_TIME);
+    for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
+        const ArcId orig = cch.arc(a).orig_arc;
+        if (orig != INVALID_ARC) {
+            const auto& prof = graph.arc(orig).profile;
+            if (!prof.empty()) {
+                pre_min[a] = prof.min_travel_time();
+                pre_max[a] = prof.max_travel_time();
+            }
+        }
+    }
+    for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
+        const NodeId u = cch.node_at_rank(r);
+        for (ArcId up_uv : cch.up_out_arcs(u)) {
+            const std::size_t edge_id = CCHGraph::edge_of(up_uv);
+            const ArcId down_vu = CCHGraph::down_arc(edge_id);
+            for (const auto& tri : edge_tris[edge_id]) {
+                if (pre_min[tri.down_uw] < INF_TIME && pre_min[tri.up_wv] < INF_TIME) {
+                    pre_min[up_uv] = std::min(pre_min[up_uv], pre_min[tri.down_uw] + pre_min[tri.up_wv]);
+                    pre_max[up_uv] = std::min(pre_max[up_uv], pre_max[tri.down_uw] + pre_max[tri.up_wv]);
+                }
+                if (pre_min[tri.down_vw] < INF_TIME && pre_min[tri.up_wu] < INF_TIME) {
+                    pre_min[down_vu] = std::min(pre_min[down_vu], pre_min[tri.down_vw] + pre_min[tri.up_wu]);
+                    pre_max[down_vu] = std::min(pre_max[down_vu], pre_max[tri.down_vw] + pre_max[tri.up_wu]);
+                }
+            }
+        }
+    }
+
+    // 2. Perfect top-down pass tightening upper bounds via upper triangles {u, v, x}.
+    std::vector<Duration> perf_max = pre_max;
+    for (std::size_t rr = cch.num_nodes(); rr > 0; --rr) {
+        const NodeId u = cch.node_at_rank(rr - 1);
+        for (ArcId up_ux : cch.up_out_arcs(u)) {
+            const NodeId x = cch.arc(up_ux).to;
+            const ArcId down_xu = CCHGraph::reverse_arc(up_ux);
+            for (ArcId up_uv : cch.up_out_arcs(u)) {
+                const NodeId v = cch.arc(up_uv).to;
+                if (cch.rank_of(v) >= cch.rank_of(x)) continue;
+                const ArcId up_vx = cch.find_arc(v, x);
+                if (up_vx == INVALID_ARC) continue;
+                const ArcId down_xv = CCHGraph::reverse_arc(up_vx);
+                const ArcId down_vu = CCHGraph::reverse_arc(up_uv);
+
+                if (perf_max[up_ux] < INF_TIME && perf_max[down_xv] < INF_TIME) {
+                    perf_max[up_uv] = std::min(perf_max[up_uv], perf_max[up_ux] + perf_max[down_xv]);
+                }
+                if (perf_max[up_vx] < INF_TIME && perf_max[down_xu] < INF_TIME) {
+                    perf_max[down_vu] = std::min(perf_max[down_vu], perf_max[up_vx] + perf_max[down_xu]);
+                }
+            }
+        }
+    }
+
+    std::vector<bool> arc_pruned(num_arcs, false);
+    for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
+        if (pre_min[a] < INF_TIME && perf_max[a] + EPS < pre_min[a]) {
+            arc_pruned[a] = true;
+            ++stats.precust_pruned_arcs;
+        }
+    }
+
     std::vector<std::vector<ArcId>> release_at_rank(cch.num_nodes());
     for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
         release_at_rank[last_use_rank[a]].push_back(a);
@@ -365,13 +430,13 @@ CustomizationStats customize_cch(CCHGraph& cch,
             std::vector<ArcPair> up_cands;
             std::vector<ArcPair> down_cands;
 
-            if (cch.arc(up_uv).orig_arc != INVALID_ARC) {
+            if (!arc_pruned[up_uv] && cch.arc(up_uv).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(up_uv).orig_arc;
                 states[up_uv] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
                 active_breakpoints += state_bps(states[up_uv]);
                 up_cands.emplace_back(orig, INVALID_ARC);
             }
-            if (cch.arc(down_vu).orig_arc != INVALID_ARC) {
+            if (!arc_pruned[down_vu] && cch.arc(down_vu).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(down_vu).orig_arc;
                 states[down_vu] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
                 active_breakpoints += state_bps(states[down_vu]);
@@ -380,23 +445,29 @@ CustomizationStats customize_cch(CCHGraph& cch,
 
             const auto& tris = edge_tris[edge_id];
             for (const auto& tri : tris) {
-                ++stats.triangles_evaluated;
-                const std::size_t before_up = state_bps(states[up_uv]);
-                if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
-                                         beta, epsilon)) {
-                    up_cands.emplace_back(tri.down_uw, tri.up_wv);
-                    ++stats.triangles_relaxed;
+                if (!arc_pruned[up_uv] && !arc_pruned[tri.down_uw] && !arc_pruned[tri.up_wv] &&
+                    pre_min[tri.down_uw] + pre_min[tri.up_wv] <= perf_max[up_uv] + EPS) {
+                    ++stats.triangles_evaluated;
+                    const std::size_t before_up = state_bps(states[up_uv]);
+                    if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
+                                             beta, epsilon)) {
+                        up_cands.emplace_back(tri.down_uw, tri.up_wv);
+                        ++stats.triangles_relaxed;
+                    }
+                    active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
                 }
-                active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
 
-                ++stats.triangles_evaluated;
-                const std::size_t before_down = state_bps(states[down_vu]);
-                if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
-                                         beta, epsilon)) {
-                    down_cands.emplace_back(tri.down_vw, tri.up_wu);
-                    ++stats.triangles_relaxed;
+                if (!arc_pruned[down_vu] && !arc_pruned[tri.down_vw] && !arc_pruned[tri.up_wu] &&
+                    pre_min[tri.down_vw] + pre_min[tri.up_wu] <= perf_max[down_vu] + EPS) {
+                    ++stats.triangles_evaluated;
+                    const std::size_t before_down = state_bps(states[down_vu]);
+                    if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
+                                             beta, epsilon)) {
+                        down_cands.emplace_back(tri.down_vw, tri.up_wu);
+                        ++stats.triangles_relaxed;
+                    }
+                    active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
                 }
-                active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
             }
 
             if (states[up_uv].relevant) {
