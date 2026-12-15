@@ -59,40 +59,17 @@ struct IntervalPair {
     ArcPair pair{INVALID_ARC, INVALID_ARC};
 };
 
-std::vector<IntervalPair> overlay_intervals(const std::vector<IntervalPair>& current,
-                                            const std::vector<DominanceInterval>& incoming,
-                                            const ArcPair& incoming_pair) {
-    std::vector<IntervalPair> out;
-    std::size_t i = 0;
-    std::size_t j = 0;
-    Timestamp t = 0.0;
-
-    while (i < current.size() && j < incoming.size()) {
-        const Timestamp next_t = std::min(current[i].end, incoming[j].end);
-        if (next_t > t + EPS) {
-            const ArcPair& chosen = incoming[j].take_second ? incoming_pair : current[i].pair;
-            if (!out.empty() && out.back().pair == chosen &&
-                std::abs(out.back().end - t) <= EPS) {
-                out.back().end = next_t;
-            } else {
-                out.push_back(IntervalPair{t, next_t, chosen});
-            }
-        }
-        t = next_t;
-        if (current[i].end <= t + EPS) ++i;
-        if (incoming[j].end <= t + EPS) ++j;
-    }
-    return out;
-}
-
-TravelTimeProfile get_exact_arc_profile(const CCHGraph& cch,
-                                        const TimeDependentGraph& graph,
-                                        const std::vector<ArcWorkingState>& states,
-                                        ArcId arc_id) {
+std::vector<Breakpoint> get_exact_arc_interval(const CCHGraph& cch,
+                                               const TimeDependentGraph& graph,
+                                               const std::vector<ArcWorkingState>& states,
+                                               ArcId arc_id,
+                                               Timestamp t_start,
+                                               Timestamp t_end,
+                                               ProfileCache& cache) {
     if (states[arc_id].exact) {
-        return states[arc_id].lower;
+        return states[arc_id].lower.slice_interval(t_start, t_end);
     }
-    return cch_reconstruct_profile(cch, graph, arc_id);
+    return cch_reconstruct_interval(cch, graph, arc_id, t_start, t_end, cache);
 }
 
 void finalize_arc_expansions(CCHGraph& cch,
@@ -114,29 +91,140 @@ void finalize_arc_expansions(CCHGraph& cch,
         return;
     }
 
-    auto build_candidate_profile = [&](const ArcPair& p) -> TravelTimeProfile {
-        if (p.second == INVALID_ARC) {
-            return graph.arc(p.first).profile;
-        }
-        TravelTimeProfile f1 = get_exact_arc_profile(cch, graph, states, p.first);
-        TravelTimeProfile f2 = get_exact_arc_profile(cch, graph, states, p.second);
-        return TravelTimeProfile::link(f2, f1);
-    };
+    const Timestamp P = DEFAULT_PERIOD;
+    const TravelTimeProfile& target_upper = st.upper_or_lower();
 
-    TravelTimeProfile cur_profile = build_candidate_profile(candidates[0]);
-    std::vector<IntervalPair> intervals = {{0.0, cur_profile.period(), candidates[0]}};
+    // Compute candidate lower bounds and find sub-intervals where each candidate is not
+    // strictly dominated by target_upper (i.e., L_i(tau) <= target_upper(tau) + 1e-6).
+    std::vector<std::pair<Timestamp, Timestamp>> split_points;
+    std::vector<Timestamp> boundaries = {0.0, P};
+    std::vector<std::vector<DominanceInterval>> cand_active(candidates.size());
 
-    for (std::size_t i = 1; i < candidates.size(); ++i) {
-        TravelTimeProfile cand_prof = build_candidate_profile(candidates[i]);
-        auto merged = TravelTimeProfile::merge(cur_profile, cand_prof);
-        if (has_any_second(merged.intervals)) {
-            intervals = overlay_intervals(intervals, merged.intervals, candidates[i]);
-            cur_profile = std::move(merged.merged);
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const auto& p = candidates[i];
+        TravelTimeProfile cand_lb = (p.second == INVALID_ARC)
+            ? graph.arc(p.first).profile
+            : TravelTimeProfile::link(states[p.second].lower, states[p.first].lower);
+
+        // Shift target_upper up slightly so ties are preserved as active
+        std::vector<Breakpoint> up_bps = target_upper.breakpoints();
+        for (auto& bp : up_bps) bp.travel_time += 1e-6;
+        TravelTimeProfile upper_tol(std::move(up_bps), P);
+
+        auto m = TravelTimeProfile::merge(upper_tol, cand_lb);
+        cand_active[i] = std::move(m.intervals);
+        for (const auto& iv : cand_active[i]) {
+            boundaries.push_back(iv.start);
+            boundaries.push_back(iv.end);
         }
     }
 
-    cch_arc.expansions.reserve(intervals.size());
-    for (const auto& iv : intervals) {
+    std::sort(boundaries.begin(), boundaries.end());
+    std::vector<Timestamp> uniq_bounds;
+    for (Timestamp b : boundaries) {
+        if (uniq_bounds.empty() || b - uniq_bounds.back() > EPS) {
+            uniq_bounds.push_back(b);
+        }
+    }
+
+    auto is_active_on = [&](std::size_t cand_idx, Timestamp mid) -> bool {
+        for (const auto& iv : cand_active[cand_idx]) {
+            if (mid >= iv.start - EPS && mid <= iv.end + EPS && iv.take_second) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    ProfileCache cache;
+    auto build_candidate_interval = [&](const ArcPair& p, Timestamp s, Timestamp e) -> std::vector<Breakpoint> {
+        if (p.second == INVALID_ARC) {
+            return graph.arc(p.first).profile.slice_interval(s, e);
+        }
+        auto f1 = get_exact_arc_interval(cch, graph, states, p.first, s, e, cache);
+        if (f1.empty()) return {};
+        const Timestamp a_s = s + f1.front().travel_time;
+        const Timestamp a_e = e + f1.back().travel_time;
+        auto f2 = get_exact_arc_interval(cch, graph, states, p.second, a_s, a_e, cache);
+        if (f2.empty()) return {};
+        std::vector<Breakpoint> linked;
+        TravelTimeProfile::link_segments(f2, f1, linked);
+        return linked;
+    };
+
+    std::vector<IntervalPair> final_intervals;
+    for (std::size_t bi = 0; bi + 1 < uniq_bounds.size(); ++bi) {
+        const Timestamp s = uniq_bounds[bi];
+        const Timestamp e = uniq_bounds[bi + 1];
+        if (e - s <= EPS) continue;
+        const Timestamp mid = 0.5 * (s + e);
+
+        std::vector<std::size_t> active;
+        for (std::size_t ci = 0; ci < candidates.size(); ++ci) {
+            if (is_active_on(ci, mid)) active.push_back(ci);
+        }
+        if (active.empty()) {
+            // Fallback: include all candidates if numerical tolerance excluded them
+            for (std::size_t ci = 0; ci < candidates.size(); ++ci) active.push_back(ci);
+        }
+
+        if (active.size() == 1) {
+            const ArcPair& chosen = candidates[active[0]];
+            if (!final_intervals.empty() && final_intervals.back().pair == chosen &&
+                std::abs(final_intervals.back().end - s) <= EPS) {
+                final_intervals.back().end = e;
+            } else {
+                final_intervals.push_back(IntervalPair{s, e, chosen});
+            }
+            continue;
+        }
+
+        std::vector<Breakpoint> cur_seg = build_candidate_interval(candidates[active[0]], s, e);
+        std::vector<IntervalPair> sub_ivs = {{s, e, candidates[active[0]]}};
+        std::vector<Breakpoint> merged_buf;
+        std::vector<DominanceInterval> dom_ivs;
+
+        for (std::size_t ai = 1; ai < active.size(); ++ai) {
+            const ArcPair& cand_pair = candidates[active[ai]];
+            std::vector<Breakpoint> cand_seg = build_candidate_interval(cand_pair, s, e);
+            TravelTimeProfile::merge_segments(cur_seg, cand_seg, merged_buf, &dom_ivs);
+            if (has_any_second(dom_ivs)) {
+                // Overlay sub_ivs on [s, e]
+                std::vector<IntervalPair> next_ivs;
+                std::size_t i = 0, j = 0;
+                Timestamp t = s;
+                while (i < sub_ivs.size() && j < dom_ivs.size()) {
+                    const Timestamp nt = std::min(sub_ivs[i].end, dom_ivs[j].end);
+                    if (nt > t + EPS) {
+                        const ArcPair& ch = dom_ivs[j].take_second ? cand_pair : sub_ivs[i].pair;
+                        if (!next_ivs.empty() && next_ivs.back().pair == ch &&
+                            std::abs(next_ivs.back().end - t) <= EPS) {
+                            next_ivs.back().end = nt;
+                        } else {
+                            next_ivs.push_back(IntervalPair{t, nt, ch});
+                        }
+                    }
+                    t = nt;
+                    if (sub_ivs[i].end <= t + EPS) ++i;
+                    if (dom_ivs[j].end <= t + EPS) ++j;
+                }
+                sub_ivs = std::move(next_ivs);
+                cur_seg.swap(merged_buf);
+            }
+        }
+
+        for (const auto& iv : sub_ivs) {
+            if (!final_intervals.empty() && final_intervals.back().pair == iv.pair &&
+                std::abs(final_intervals.back().end - iv.start) <= EPS) {
+                final_intervals.back().end = iv.end;
+            } else {
+                final_intervals.push_back(iv);
+            }
+        }
+    }
+
+    cch_arc.expansions.reserve(final_intervals.size());
+    for (const auto& iv : final_intervals) {
         cch_arc.expansions.push_back(Expansion{iv.pair.first, iv.pair.second, iv.start});
     }
 }
