@@ -33,131 +33,179 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         return res;
     }
 
-    // 1. Backward bound search from target in topological (increasing rank) order
-    //    along downward CCH arcs entering visited nodes.
+    // 1. Elimination-tree corridor & bound computation (no priority queues)
+    std::vector<NodeId> s_anc;
+    std::vector<bool> in_s_anc(n, false);
+    for (NodeId x = source; x != INVALID_NODE; x = cch_.elim_parent(x)) {
+        s_anc.push_back(x);
+        in_s_anc[x] = true;
+    }
+
+    std::vector<NodeId> t_anc;
+    std::vector<bool> in_t_anc(n, false);
+    for (NodeId y = target; y != INVALID_NODE; y = cch_.elim_parent(y)) {
+        t_anc.push_back(y);
+        in_t_anc[y] = true;
+    }
+
+    // Forward upward bounds along s_anc (already in increasing rank order)
+    std::vector<Duration> fwd_min(n, INF_TIME);
+    std::vector<Duration> fwd_max(n, INF_TIME);
+    fwd_min[source] = 0.0;
+    fwd_max[source] = 0.0;
+    for (NodeId u : s_anc) {
+        if (fwd_min[u] >= INF_TIME) continue;
+        for (ArcId a : cch_.up_out_arcs(u)) {
+            const CCHArc& arc = cch_.arc(a);
+            if (!arc.is_relevant()) continue;
+            const NodeId v = arc.to;
+            fwd_min[v] = std::min(fwd_min[v], fwd_min[u] + arc.min_tt);
+            fwd_max[v] = std::min(fwd_max[v], fwd_max[u] + arc.max_tt);
+        }
+    }
+
+    // Backward upward-in-rank bounds along t_anc (already in increasing rank order)
     std::vector<Duration> bwd_min(n, INF_TIME);
     std::vector<Duration> bwd_max(n, INF_TIME);
-    std::vector<bool> in_bwd(n, false);
-
-    using RankEntry = std::pair<NodeId, NodeId>;  // (rank[v], v)
-    std::priority_queue<RankEntry, std::vector<RankEntry>, std::greater<RankEntry>> rank_pq;
-
     bwd_min[target] = 0.0;
     bwd_max[target] = 0.0;
-    in_bwd[target] = true;
-    rank_pq.emplace(cch_.rank_of(target), target);
-
-    while (!rank_pq.empty()) {
-        auto [r, v] = rank_pq.top();
-        rank_pq.pop();
-        ++res.queue_pops;
-
+    for (NodeId v : t_anc) {
+        if (bwd_min[v] >= INF_TIME) continue;
         for (ArcId a : cch_.down_in_arcs(v)) {
             const CCHArc& arc = cch_.arc(a);
             if (!arc.is_relevant()) continue;
             const NodeId p = arc.from;
-            const Duration cand_min = bwd_min[v] + arc.min_tt;
-            const Duration cand_max = bwd_max[v] + arc.max_tt;
-
-            if (!in_bwd[p]) {
-                in_bwd[p] = true;
-                rank_pq.emplace(cch_.rank_of(p), p);
-            }
-            if (cand_min < bwd_min[p]) bwd_min[p] = cand_min;
-            if (cand_max < bwd_max[p]) bwd_max[p] = cand_max;
+            bwd_min[p] = std::min(bwd_min[p], bwd_min[v] + arc.min_tt);
+            bwd_max[p] = std::min(bwd_max[p], bwd_max[v] + arc.max_tt);
         }
     }
-
-    // 2. Forward time-dependent upward search from source
-    std::vector<Duration> fwd_dist(n, INF_TIME);
-    std::vector<ArcId> fwd_parent_arc(n, INVALID_ARC);
-    std::vector<NodeId> meeting_candidates;
-
-    using DistEntry = std::pair<Duration, NodeId>;
-    std::priority_queue<DistEntry, std::vector<DistEntry>, std::greater<DistEntry>> fwd_pq;
 
     Duration best_upper = INF_TIME;
-    fwd_dist[source] = 0.0;
-    fwd_pq.emplace(0.0, source);
-
-    while (!fwd_pq.empty()) {
-        auto [d, u] = fwd_pq.top();
-        fwd_pq.pop();
-        if (d > fwd_dist[u]) continue;
-        if (d > best_upper + EPS) break;
-        ++res.queue_pops;
-
-        if (in_bwd[u]) {
-            best_upper = std::min(best_upper, d + bwd_max[u]);
-            if (d + bwd_min[u] <= best_upper + EPS) {
-                meeting_candidates.push_back(u);
-            }
-        }
-
-        for (ArcId a : cch_.up_out_arcs(u)) {
-            const CCHArc& arc = cch_.arc(a);
-            if (!arc.is_relevant()) continue;
-            if (d + arc.min_tt > best_upper + EPS) continue;
-
-            const Duration w = cch_eval(cch_, graph_, a, departure_time + d);
-            ++res.evaluated_ttfs;
-            if (w >= INF_TIME) continue;
-
-            const Duration nd = d + w;
-            if (nd < fwd_dist[arc.to]) {
-                fwd_dist[arc.to] = nd;
-                fwd_parent_arc[arc.to] = a;
-                fwd_pq.emplace(nd, arc.to);
-            }
+    for (NodeId u : s_anc) {
+        if (in_t_anc[u] && fwd_max[u] < INF_TIME && bwd_max[u] < INF_TIME) {
+            best_upper = std::min(best_upper, fwd_max[u] + bwd_max[u]);
         }
     }
-
-    if (meeting_candidates.empty()) {
+    if (best_upper >= INF_TIME) {
         const auto t1 = std::chrono::steady_clock::now();
         res.execution_time_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         return res;
     }
 
-    // 3. Downward time-dependent search from candidate meeting nodes to target
-    std::vector<Duration> down_dist(n, INF_TIME);
-    std::vector<ArcId> down_parent_arc(n, INVALID_ARC);
-    std::priority_queue<DistEntry, std::vector<DistEntry>, std::greater<DistEntry>> down_pq;
-
-    for (NodeId m : meeting_candidates) {
-        if (fwd_dist[m] + bwd_min[m] <= best_upper + EPS) {
-            if (fwd_dist[m] < down_dist[m]) {
-                down_dist[m] = fwd_dist[m];
-                down_pq.emplace(down_dist[m], m);
-            }
+    // Admissible A* potential up_to_target[u] for upward nodes (decreasing rank order)
+    std::vector<Duration> up_to_target(n, INF_TIME);
+    for (auto it = s_anc.rbegin(); it != s_anc.rend(); ++it) {
+        NodeId u = *it;
+        if (in_t_anc[u]) {
+            up_to_target[u] = std::min(up_to_target[u], bwd_min[u]);
+        }
+        for (ArcId a : cch_.up_out_arcs(u)) {
+            const CCHArc& arc = cch_.arc(a);
+            if (!arc.is_relevant() || up_to_target[arc.to] >= INF_TIME) continue;
+            up_to_target[u] = std::min(up_to_target[u], arc.min_tt + up_to_target[arc.to]);
         }
     }
 
-    while (!down_pq.empty()) {
-        auto [d, u] = down_pq.top();
-        down_pq.pop();
-        if (d > down_dist[u]) continue;
-        ++res.queue_pops;
+    // 2. Unified Corridor A* with Lazy Shortcut Unpacking
+    // Queue entries are either:
+    //   - Settled node expansion: arc_id == INVALID_ARC (settle node `u` at `d`)
+    //   - Lazy arc evaluation:    arc_id != INVALID_ARC (evaluate `arc_id` at `d`, relax `arc.to`)
+    struct PQEntry {
+        Duration f_score;
+        Duration d;
+        NodeId node;
+        ArcId arc_id;
+        bool is_down;
+        bool operator>(const PQEntry& o) const {
+            if (f_score != o.f_score) return f_score > o.f_score;
+            return arc_id > o.arc_id;
+        }
+    };
 
-        if (u == target) {
+    std::vector<Duration> up_dist(n, INF_TIME);
+    std::vector<ArcId> up_parent_arc(n, INVALID_ARC);
+    std::vector<Duration> down_dist(n, INF_TIME);
+    std::vector<ArcId> down_parent_arc(n, INVALID_ARC);
+
+    std::priority_queue<PQEntry, std::vector<PQEntry>, std::greater<PQEntry>> pq;
+    up_dist[source] = 0.0;
+    pq.push(PQEntry{up_to_target[source], 0.0, source, INVALID_ARC, false});
+    if (in_t_anc[source]) {
+        down_dist[source] = 0.0;
+        pq.push(PQEntry{bwd_min[source], 0.0, source, INVALID_ARC, true});
+    }
+
+    while (!pq.empty()) {
+        PQEntry cur = pq.top();
+        pq.pop();
+        if (cur.f_score > best_upper + EPS) {
             break;
         }
-        if (d + bwd_min[u] > best_upper + EPS) continue;
+        ++res.queue_pops;
 
-        for (ArcId a : cch_.down_out_arcs(u)) {
-            const CCHArc& arc = cch_.arc(a);
+        if (cur.arc_id != INVALID_ARC) {
+            // Lazy arc evaluation on pop
+            const CCHArc& arc = cch_.arc(cur.arc_id);
             const NodeId v = arc.to;
-            if (!in_bwd[v] || !arc.is_relevant()) continue;
-            if (d + arc.min_tt + bwd_min[v] > best_upper + EPS) continue;
+            const Duration prev_best = cur.is_down ? down_dist[v] : up_dist[v];
+            if (cur.d + arc.min_tt >= prev_best - EPS) continue;
 
-            const Duration w = cch_eval(cch_, graph_, a, departure_time + d);
+            const Duration w = cch_eval(cch_, graph_, cur.arc_id, departure_time + cur.d);
             ++res.evaluated_ttfs;
             if (w >= INF_TIME) continue;
 
-            const Duration nd = d + w;
-            if (nd < down_dist[v]) {
-                down_dist[v] = nd;
-                down_parent_arc[v] = a;
-                down_pq.emplace(nd, v);
+            const Duration nd = cur.d + w;
+            if (nd < prev_best - EPS) {
+                if (cur.is_down) {
+                    down_dist[v] = nd;
+                    down_parent_arc[v] = cur.arc_id;
+                    if (v == target) {
+                        best_upper = std::min(best_upper, nd);
+                    }
+                    pq.push(PQEntry{nd + bwd_min[v], nd, v, INVALID_ARC, true});
+                } else {
+                    up_dist[v] = nd;
+                    up_parent_arc[v] = cur.arc_id;
+                    pq.push(PQEntry{nd + up_to_target[v], nd, v, INVALID_ARC, false});
+                    if (in_t_anc[v] && nd < down_dist[v] - EPS) {
+                        down_dist[v] = nd;
+                        down_parent_arc[v] = INVALID_ARC;
+                        if (v == target) {
+                            best_upper = std::min(best_upper, nd);
+                        }
+                        pq.push(PQEntry{nd + bwd_min[v], nd, v, INVALID_ARC, true});
+                    }
+                }
+            }
+            continue;
+        }
+
+        const NodeId u = cur.node;
+        const Duration d = cur.d;
+        if (cur.is_down) {
+            if (d > down_dist[u] + EPS) continue;
+            if (u == target) {
+                break;
+            }
+            for (ArcId a : cch_.down_out_arcs(u)) {
+                const CCHArc& arc = cch_.arc(a);
+                const NodeId v = arc.to;
+                if (!in_t_anc[v] || !arc.is_relevant()) continue;
+                const Duration lb_f = d + arc.min_tt + bwd_min[v];
+                if (lb_f > best_upper + EPS) continue;
+                if (d + arc.min_tt >= down_dist[v] - EPS) continue;
+                pq.push(PQEntry{lb_f, d, v, a, true});
+            }
+        } else {
+            if (d > up_dist[u] + EPS) continue;
+            for (ArcId a : cch_.up_out_arcs(u)) {
+                const CCHArc& arc = cch_.arc(a);
+                const NodeId v = arc.to;
+                if (!arc.is_relevant() || up_to_target[v] >= INF_TIME) continue;
+                const Duration lb_f = d + arc.min_tt + up_to_target[v];
+                if (lb_f > best_upper + EPS) continue;
+                if (d + arc.min_tt >= up_dist[v] - EPS) continue;
+                pq.push(PQEntry{lb_f, d, v, a, false});
             }
         }
     }
@@ -168,7 +216,7 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         return res;
     }
 
-    // 4. Reconstruct CCH arc sequence (target -> meeting -> source) and unpack
+    // 3. Reconstruct CCH arc sequence (target -> meeting -> source) and unpack
     std::vector<ArcId> rev_arcs;
     NodeId cur = target;
     while (down_parent_arc[cur] != INVALID_ARC) {
@@ -177,7 +225,7 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         cur = cch_.arc(a).from;
     }
     while (cur != source) {
-        ArcId a = fwd_parent_arc[cur];
+        ArcId a = up_parent_arc[cur];
         if (a == INVALID_ARC) break;
         rev_arcs.push_back(a);
         cur = cch_.arc(a).from;
