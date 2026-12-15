@@ -185,20 +185,11 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         return res;
     }
 
-    // Stage 2: Reconstruct exact PLFs for corridor arcs (memoized in ProfileCache)
+    // Stage 2 & 3: Lazy bound-guided reconstruction + Corridor Contraction into s-t shortcut
     const auto t_r0 = Clock::now();
     ProfileCache cache;
-    for (ArcId a : corridor.up_arcs) {
-        cch_reconstruct_profile(cch_, graph_, a, cache);
-    }
-    for (ArcId a : corridor.down_arcs) {
-        cch_reconstruct_profile(cch_, graph_, a, cache);
-    }
-    const auto t_r1 = Clock::now();
-    res.reconstruct_time_ms = ms_since(t_r0, t_r1);
+    double reconstruct_ms_acc = 0.0;
 
-    // Stage 3: Corridor Contraction & Combine into s-t shortcut with unpacking records
-    const auto t_k0 = Clock::now();
     std::vector<NodeId> sorted_nodes = corridor.nodes;
     std::sort(sorted_nodes.begin(), sorted_nodes.end(),
               [&](NodeId a, NodeId b) { return cch_.rank_of(a) < cch_.rank_of(b); });
@@ -226,15 +217,49 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
     };
 
     struct CorridorShortcut {
+        Duration min_tt = INF_TIME;
+        Duration max_tt = INF_TIME;
+        bool materialized = false;
+        ArcId cch_arc = INVALID_ARC;
         TravelTimeProfile profile;
         std::vector<CorridorExp> exps;
     };
 
     std::vector<CorridorShortcut> shortcuts;
+    auto ensure_materialized = [&](auto& self_mat, uint32_t id) -> const TravelTimeProfile& {
+        CorridorShortcut& sc = shortcuts[id];
+        if (sc.materialized) return sc.profile;
+        if (sc.cch_arc != INVALID_ARC) {
+            const auto tr0 = Clock::now();
+            sc.profile = cch_reconstruct_profile(cch_, graph_, sc.cch_arc, cache);
+            reconstruct_ms_acc += ms_since(tr0, Clock::now());
+            sc.min_tt = sc.profile.min_travel_time();
+            sc.max_tt = sc.profile.max_travel_time();
+            sc.materialized = true;
+            return sc.profile;
+        }
+        if (sc.exps.size() == 1 && !sc.exps[0].is_cch_arc) {
+            const auto& f1 = self_mat(self_mat, sc.exps[0].first_id);
+            const auto& f2 = self_mat(self_mat, sc.exps[0].second_id);
+            sc.profile = TravelTimeProfile::link(f2, f1);
+            sc.min_tt = sc.profile.min_travel_time();
+            sc.max_tt = sc.profile.max_travel_time();
+            sc.materialized = true;
+            return sc.profile;
+        }
+        sc.materialized = true;
+        return sc.profile;
+    };
+
     auto add_cch_shortcut = [&](ArcId cch_arc) -> uint32_t {
         uint32_t id = static_cast<uint32_t>(shortcuts.size());
+        const CCHArc& a = cch_.arc(cch_arc);
         shortcuts.push_back(CorridorShortcut{
-            cache.at(cch_arc),
+            a.min_tt,
+            a.max_tt,
+            false,
+            cch_arc,
+            TravelTimeProfile{},
             {CorridorExp{0.0, DEFAULT_PERIOD, cch_arc, INVALID_ARC, true}}
         });
         return id;
@@ -242,17 +267,28 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
 
     auto link_shortcuts = [&](uint32_t first_id, uint32_t second_id) -> uint32_t {
         uint32_t id = static_cast<uint32_t>(shortcuts.size());
-        TravelTimeProfile linked = TravelTimeProfile::link(
-            shortcuts[second_id].profile, shortcuts[first_id].profile);
         shortcuts.push_back(CorridorShortcut{
-            std::move(linked),
+            shortcuts[first_id].min_tt + shortcuts[second_id].min_tt,
+            shortcuts[first_id].max_tt + shortcuts[second_id].max_tt,
+            false,
+            INVALID_ARC,
+            TravelTimeProfile{},
             {CorridorExp{0.0, DEFAULT_PERIOD, first_id, second_id, false}}
         });
         return id;
     };
 
     auto merge_shortcuts = [&](uint32_t cur_id, uint32_t cand_id) -> uint32_t {
-        auto m = TravelTimeProfile::merge(shortcuts[cur_id].profile, shortcuts[cand_id].profile);
+        if (shortcuts[cur_id].max_tt <= shortcuts[cand_id].min_tt + EPS) {
+            return cur_id;
+        }
+        if (shortcuts[cand_id].max_tt + EPS < shortcuts[cur_id].min_tt) {
+            return cand_id;
+        }
+
+        const TravelTimeProfile& p1 = ensure_materialized(ensure_materialized, cur_id);
+        const TravelTimeProfile& p2 = ensure_materialized(ensure_materialized, cand_id);
+        auto m = TravelTimeProfile::merge(p1, p2);
         bool any_second = false;
         for (const auto& iv : m.intervals) {
             if (iv.take_second) {
@@ -266,7 +302,6 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         const auto& e2 = shortcuts[cand_id].exps;
         std::vector<CorridorExp> merged_exps;
 
-        // Overlay m.intervals against e1 and e2
         for (const auto& iv : m.intervals) {
             const auto& src = iv.take_second ? e2 : e1;
             for (const auto& se : src) {
@@ -284,7 +319,11 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         }
 
         uint32_t id = static_cast<uint32_t>(shortcuts.size());
-        shortcuts.push_back(CorridorShortcut{std::move(m.merged), std::move(merged_exps)});
+        const Duration mn = m.merged.min_travel_time();
+        const Duration mx = m.merged.max_travel_time();
+        shortcuts.push_back(CorridorShortcut{
+            mn, mx, true, INVALID_ARC, std::move(m.merged), std::move(merged_exps)
+        });
         return id;
     };
 
@@ -393,15 +432,22 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         }
     }
     const auto t_k1 = Clock::now();
-    res.contract_time_ms = ms_since(t_k0, t_k1);
+    res.reconstruct_time_ms = reconstruct_ms_acc;
+    res.contract_time_ms = std::max(0.0, ms_since(t_r0, t_k1) - reconstruct_ms_acc);
 
-    if (st_shortcut_id == INVALID_ARC || shortcuts[st_shortcut_id].profile.empty()) {
+    if (st_shortcut_id == INVALID_ARC) {
+        res.total_time_ms = ms_since(t_start, Clock::now());
+        return res;
+    }
+
+    const TravelTimeProfile& final_prof = ensure_materialized(ensure_materialized, st_shortcut_id);
+    if (final_prof.empty()) {
         res.total_time_ms = ms_since(t_start, Clock::now());
         return res;
     }
 
     res.found = true;
-    res.travel_time_profile = shortcuts[st_shortcut_id].profile;
+    res.travel_time_profile = final_prof;
 
     // Stage 4: Algorithm 6 (UNPACKPATHS / COMBINE) across [0, DEFAULT_PERIOD)
     const auto t_e0 = Clock::now();
@@ -535,7 +581,7 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
                     }
                 } else {
                     auto p1 = self_sc(self_sc, exp.first_id, abs_s, abs_e);
-                    const TravelTimeProfile& f1 = shortcuts[exp.first_id].profile;
+                    const TravelTimeProfile& f1 = ensure_materialized(ensure_materialized, exp.first_id);
                     const Timestamp a_s = abs_s + f1.evaluate(abs_s);
                     const Timestamp a_e = abs_e + f1.evaluate(abs_e);
                     auto p2 = self_sc(self_sc, exp.second_id, a_s, a_e);
