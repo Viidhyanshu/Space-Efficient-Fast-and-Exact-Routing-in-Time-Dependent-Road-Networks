@@ -284,8 +284,22 @@ FlowSeparator compute_flow_vertex_separator(const std::vector<std::vector<NodeId
     for (int i = 0; i < k; ++i) {
         local_idx[proj[i].second] = -1;
     }
+    auto cut_score = [](const FlowSeparator& fs) -> double {
+        const double min_side = static_cast<double>(std::min(fs.left.size(), fs.right.size()));
+        return static_cast<double>(fs.sep.size()) / std::max(1.0, min_side);
+    };
     if (!frontier.empty()) {
-        res = std::move(frontier.back());
+        std::size_t best_idx = 0;
+        double best_sc = cut_score(frontier[0]);
+        for (std::size_t fi = 1; fi < frontier.size(); ++fi) {
+            const double sc = cut_score(frontier[fi]);
+            if (sc < best_sc - 1e-12 ||
+                (std::abs(sc - best_sc) <= 1e-12 && frontier[fi].sep.size() < frontier[best_idx].sep.size())) {
+                best_sc = sc;
+                best_idx = fi;
+            }
+        }
+        res = std::move(frontier[best_idx]);
     }
     return res;
 }
@@ -313,7 +327,7 @@ void nested_dissection_rec(const TimeDependentGraph& graph,
     // 4 inertial directions in (x, y) = (lon * cos(lat), lat)
     const double dirs[4][2] = {{1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {1.0, -1.0}};
 
-    std::size_t best_sep_size = nodes.size() + 1;
+    double best_score = 1e18;
     std::vector<NodeId> best_left;
     std::vector<NodeId> best_right;
     std::vector<NodeId> best_sep;
@@ -339,12 +353,17 @@ void nested_dissection_rec(const TimeDependentGraph& graph,
         }
 
         FlowSeparator cut = compute_flow_vertex_separator(global_adj, proj, local_idx);
-        if (cut.valid && cut.sep.size() < best_sep_size) {
-            best_sep_size = cut.sep.size();
-            best_left = std::move(cut.left);
-            best_right = std::move(cut.right);
-            best_sep = std::move(cut.sep);
-            found_split = true;
+        if (cut.valid) {
+            const double min_side = static_cast<double>(std::min(cut.left.size(), cut.right.size()));
+            const double score = static_cast<double>(cut.sep.size()) / std::max(1.0, min_side);
+            if (!found_split || score < best_score - 1e-12 ||
+                (std::abs(score - best_score) <= 1e-12 && cut.sep.size() < best_sep.size())) {
+                best_score = score;
+                best_left = std::move(cut.left);
+                best_right = std::move(cut.right);
+                best_sep = std::move(cut.sep);
+                found_split = true;
+            }
         }
     }
 
