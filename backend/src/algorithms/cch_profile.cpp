@@ -28,63 +28,47 @@ ProfileCorridor CCHProfile::extract_corridor(NodeId source, NodeId target) const
         return corridor;
     }
 
-    using RankEntry = std::pair<NodeId, NodeId>;  // (rank[u], u)
-
-    // 1. Forward upward bound sweep from source (increasing rank order)
+    // 1. Forward upward bound sweep from source along elimination-tree ancestors (increasing rank)
     std::vector<Duration> fwd_min(n, INF_TIME);
     std::vector<Duration> fwd_max(n, INF_TIME);
     std::vector<bool> in_fwd(n, false);
     std::vector<NodeId> fwd_order;
-    std::priority_queue<RankEntry, std::vector<RankEntry>, std::greater<RankEntry>> fwd_pq;
+    for (NodeId x = source; x != INVALID_NODE; x = cch_.elim_parent(x)) {
+        in_fwd[x] = true;
+        fwd_order.push_back(x);
+    }
 
     fwd_min[source] = 0.0;
     fwd_max[source] = 0.0;
-    in_fwd[source] = true;
-    fwd_pq.emplace(cch_.rank_of(source), source);
-
-    while (!fwd_pq.empty()) {
-        NodeId u = fwd_pq.top().second;
-        fwd_pq.pop();
-        fwd_order.push_back(u);
-
+    for (NodeId u : fwd_order) {
+        if (fwd_min[u] >= INF_TIME) continue;
         for (ArcId a : cch_.up_out_arcs(u)) {
             const CCHArc& arc = cch_.arc(a);
             if (!arc.is_relevant()) continue;
             const NodeId v = arc.to;
-            if (!in_fwd[v]) {
-                in_fwd[v] = true;
-                fwd_pq.emplace(cch_.rank_of(v), v);
-            }
             fwd_min[v] = std::min(fwd_min[v], fwd_min[u] + arc.min_tt);
             fwd_max[v] = std::min(fwd_max[v], fwd_max[u] + arc.max_tt);
         }
     }
 
-    // 2. Backward upward-in-rank bound sweep from target (increasing rank order)
+    // 2. Backward upward-in-rank bound sweep from target along elimination-tree ancestors
     std::vector<Duration> bwd_min(n, INF_TIME);
     std::vector<Duration> bwd_max(n, INF_TIME);
     std::vector<bool> in_bwd(n, false);
     std::vector<NodeId> bwd_order;
-    std::priority_queue<RankEntry, std::vector<RankEntry>, std::greater<RankEntry>> bwd_pq;
+    for (NodeId y = target; y != INVALID_NODE; y = cch_.elim_parent(y)) {
+        in_bwd[y] = true;
+        bwd_order.push_back(y);
+    }
 
     bwd_min[target] = 0.0;
     bwd_max[target] = 0.0;
-    in_bwd[target] = true;
-    bwd_pq.emplace(cch_.rank_of(target), target);
-
-    while (!bwd_pq.empty()) {
-        NodeId v = bwd_pq.top().second;
-        bwd_pq.pop();
-        bwd_order.push_back(v);
-
+    for (NodeId v : bwd_order) {
+        if (bwd_min[v] >= INF_TIME) continue;
         for (ArcId a : cch_.down_in_arcs(v)) {
             const CCHArc& arc = cch_.arc(a);
             if (!arc.is_relevant()) continue;
             const NodeId p = arc.from;
-            if (!in_bwd[p]) {
-                in_bwd[p] = true;
-                bwd_pq.emplace(cch_.rank_of(p), p);
-            }
             bwd_min[p] = std::min(bwd_min[p], bwd_min[v] + arc.min_tt);
             bwd_max[p] = std::min(bwd_max[p], bwd_max[v] + arc.max_tt);
         }
