@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <thread>
 #include <utility>
 
 namespace catchup {
@@ -321,27 +322,51 @@ CustomizationStats customize_cch(CCHGraph& cch,
     const std::size_t num_arcs = cch.num_arcs();
     std::vector<ArcWorkingState> states(num_arcs);
 
-    // Precompute the last rank r at which each arc's working state is needed,
+    // Compute elimination-tree levels so nodes at the same level can be customized in parallel
+    const std::size_t n = cch.num_nodes();
+    std::vector<std::size_t> elim_level(n, 0);
+    std::size_t max_level = 0;
+    for (std::size_t r = 0; r < n; ++r) {
+        const NodeId u = cch.node_at_rank(r);
+        max_level = std::max(max_level, elim_level[u]);
+        const NodeId p = cch.elim_parent(u);
+        if (p != INVALID_NODE) {
+            elim_level[p] = std::max(elim_level[p], elim_level[u] + 1);
+        }
+    }
+
+    std::vector<std::vector<NodeId>> level_nodes(max_level + 1);
+    for (NodeId u = 0; u < n; ++u) {
+        level_nodes[elim_level[u]].push_back(u);
+    }
+
+    // Precompute the last elimination-tree level at which each arc's working state is needed,
     // plus cached lower triangles per edge so we don't recompute them.
     const std::size_t num_edges = cch.num_edges();
     std::vector<std::vector<LowerTriangle>> edge_tris(num_edges);
-    std::vector<std::size_t> last_use_rank(num_arcs, 0);
-    for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
+    std::vector<std::size_t> last_use_level(num_arcs, 0);
+    for (std::size_t r = 0; r < n; ++r) {
         const NodeId u = cch.node_at_rank(r);
+        const std::size_t lvl = elim_level[u];
         for (ArcId up_uv : cch.up_out_arcs(u)) {
             const std::size_t edge_id = CCHGraph::edge_of(up_uv);
             const ArcId down_vu = CCHGraph::down_arc(edge_id);
-            last_use_rank[up_uv] = std::max(last_use_rank[up_uv], r);
-            last_use_rank[down_vu] = std::max(last_use_rank[down_vu], r);
+            last_use_level[up_uv] = std::max(last_use_level[up_uv], lvl);
+            last_use_level[down_vu] = std::max(last_use_level[down_vu], lvl);
 
             edge_tris[edge_id] = cch.lower_triangles(edge_id);
             for (const auto& tri : edge_tris[edge_id]) {
-                last_use_rank[tri.down_uw] = std::max(last_use_rank[tri.down_uw], r);
-                last_use_rank[tri.up_wv] = std::max(last_use_rank[tri.up_wv], r);
-                last_use_rank[tri.down_vw] = std::max(last_use_rank[tri.down_vw], r);
-                last_use_rank[tri.up_wu] = std::max(last_use_rank[tri.up_wu], r);
+                last_use_level[tri.down_uw] = std::max(last_use_level[tri.down_uw], lvl);
+                last_use_level[tri.up_wv] = std::max(last_use_level[tri.up_wv], lvl);
+                last_use_level[tri.down_vw] = std::max(last_use_level[tri.down_vw], lvl);
+                last_use_level[tri.up_wu] = std::max(last_use_level[tri.up_wu], lvl);
             }
         }
+    }
+
+    std::vector<std::vector<ArcId>> release_at_level(max_level + 1);
+    for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
+        release_at_level[last_use_level[a]].push_back(a);
     }
 
     // Scalar-bound precustomization:
@@ -409,20 +434,21 @@ CustomizationStats customize_cch(CCHGraph& cch,
         }
     }
 
-    std::vector<std::vector<ArcId>> release_at_rank(cch.num_nodes());
-    for (ArcId a = 0; a < static_cast<ArcId>(num_arcs); ++a) {
-        release_at_rank[last_use_rank[a]].push_back(a);
-    }
-
-    // Process edges bottom-up in contraction order:
-    // for each node u by increasing rank, process all upward arcs (u -> v) (i.e. edge e = {u, v}).
+    // Process nodes bottom-up by elimination-tree level (parallel within each level)
     std::size_t active_breakpoints = 0;
     auto state_bps = [](const ArcWorkingState& s) -> std::size_t {
         return s.lower.complexity() + s.upper.complexity();
     };
 
-    for (std::size_t r = 0; r < cch.num_nodes(); ++r) {
-        const NodeId u = cch.node_at_rank(r);
+    struct LocalStats {
+        std::size_t relevant_arcs = 0;
+        std::size_t total_expansions = 0;
+        std::size_t triangles_evaluated = 0;
+        std::size_t triangles_relaxed = 0;
+        std::size_t added_breakpoints = 0;
+    };
+
+    auto process_node = [&](NodeId u, LocalStats& ls) {
         for (ArcId up_uv : cch.up_out_arcs(u)) {
             const std::size_t edge_id = CCHGraph::edge_of(up_uv);
             const ArcId down_vu = CCHGraph::down_arc(edge_id);
@@ -433,18 +459,17 @@ CustomizationStats customize_cch(CCHGraph& cch,
             if (!arc_pruned[up_uv] && cch.arc(up_uv).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(up_uv).orig_arc;
                 states[up_uv] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
-                active_breakpoints += state_bps(states[up_uv]);
+                ls.added_breakpoints += state_bps(states[up_uv]);
                 up_cands.emplace_back(orig, INVALID_ARC);
             }
             if (!arc_pruned[down_vu] && cch.arc(down_vu).orig_arc != INVALID_ARC) {
                 ArcId orig = cch.arc(down_vu).orig_arc;
                 states[down_vu] = ArcWorkingState::from_original(graph.arc(orig).profile, beta, epsilon);
-                active_breakpoints += state_bps(states[down_vu]);
+                ls.added_breakpoints += state_bps(states[down_vu]);
                 down_cands.emplace_back(orig, INVALID_ARC);
             }
 
             const auto& tris = edge_tris[edge_id];
-            // Sort upward and downward candidate triangles by scalar lower-bound sum b_uw + b_wv
             std::vector<std::size_t> up_order;
             std::vector<std::size_t> down_order;
             up_order.reserve(tris.size());
@@ -471,43 +496,83 @@ CustomizationStats customize_cch(CCHGraph& cch,
 
             for (std::size_t ti : up_order) {
                 const auto& tri = tris[ti];
-                ++stats.triangles_evaluated;
+                ++ls.triangles_evaluated;
                 const std::size_t before_up = state_bps(states[up_uv]);
                 if (lower_triangle_relax(states[up_uv], states[tri.down_uw], states[tri.up_wv],
                                          beta, epsilon)) {
                     up_cands.emplace_back(tri.down_uw, tri.up_wv);
-                    ++stats.triangles_relaxed;
+                    ++ls.triangles_relaxed;
                 }
-                active_breakpoints = active_breakpoints - before_up + state_bps(states[up_uv]);
+                ls.added_breakpoints = ls.added_breakpoints - before_up + state_bps(states[up_uv]);
             }
 
             for (std::size_t ti : down_order) {
                 const auto& tri = tris[ti];
-                ++stats.triangles_evaluated;
+                ++ls.triangles_evaluated;
                 const std::size_t before_down = state_bps(states[down_vu]);
                 if (lower_triangle_relax(states[down_vu], states[tri.down_vw], states[tri.up_wu],
                                          beta, epsilon)) {
                     down_cands.emplace_back(tri.down_vw, tri.up_wu);
-                    ++stats.triangles_relaxed;
+                    ++ls.triangles_relaxed;
                 }
-                active_breakpoints = active_breakpoints - before_down + state_bps(states[down_vu]);
+                ls.added_breakpoints = ls.added_breakpoints - before_down + state_bps(states[down_vu]);
             }
 
             if (states[up_uv].relevant) {
                 finalize_arc_expansions(cch, graph, states, up_uv, up_cands);
-                ++stats.relevant_arcs;
-                stats.total_expansions += cch.arc(up_uv).expansions.size();
+                ++ls.relevant_arcs;
+                ls.total_expansions += cch.arc(up_uv).expansions.size();
             }
             if (states[down_vu].relevant) {
                 finalize_arc_expansions(cch, graph, states, down_vu, down_cands);
-                ++stats.relevant_arcs;
-                stats.total_expansions += cch.arc(down_vu).expansions.size();
+                ++ls.relevant_arcs;
+                ls.total_expansions += cch.arc(down_vu).expansions.size();
+            }
+        }
+    };
+
+    const std::size_t hw_threads = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    for (std::size_t lvl = 0; lvl <= max_level; ++lvl) {
+        const auto& nodes = level_nodes[lvl];
+        if (!nodes.empty()) {
+            const std::size_t num_threads = (nodes.size() >= 16)
+                ? std::min(hw_threads, nodes.size() / 8)
+                : 1;
+            if (num_threads <= 1) {
+                LocalStats ls;
+                for (NodeId u : nodes) {
+                    process_node(u, ls);
+                }
+                stats.relevant_arcs += ls.relevant_arcs;
+                stats.total_expansions += ls.total_expansions;
+                stats.triangles_evaluated += ls.triangles_evaluated;
+                stats.triangles_relaxed += ls.triangles_relaxed;
+                active_breakpoints += ls.added_breakpoints;
+            } else {
+                std::vector<LocalStats> tstats(num_threads);
+                std::vector<std::thread> workers;
+                workers.reserve(num_threads);
+                for (std::size_t tid = 0; tid < num_threads; ++tid) {
+                    workers.emplace_back([&, tid]() {
+                        for (std::size_t idx = tid; idx < nodes.size(); idx += num_threads) {
+                            process_node(nodes[idx], tstats[tid]);
+                        }
+                    });
+                }
+                for (auto& w : workers) w.join();
+                for (const auto& ls : tstats) {
+                    stats.relevant_arcs += ls.relevant_arcs;
+                    stats.total_expansions += ls.total_expansions;
+                    stats.triangles_evaluated += ls.triangles_evaluated;
+                    stats.triangles_relaxed += ls.triangles_relaxed;
+                    active_breakpoints += ls.added_breakpoints;
+                }
             }
             stats.peak_working_breakpoints = std::max(stats.peak_working_breakpoints, active_breakpoints);
         }
 
-        // Release working PLF memory for all arcs whose last-use rank is r.
-        for (ArcId a : release_at_rank[r]) {
+        // Release working PLF memory for all arcs whose last-use level is lvl.
+        for (ArcId a : release_at_level[lvl]) {
             active_breakpoints -= state_bps(states[a]);
             states[a].lower = TravelTimeProfile{};
             states[a].upper = TravelTimeProfile{};
