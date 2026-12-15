@@ -123,7 +123,7 @@ FlowSeparator compute_flow_vertex_separator(const std::vector<std::vector<NodeId
         local_idx[proj[i].second] = i;
     }
 
-    const int term = std::max(1, k / 4);
+    const int term = std::max(1, k / 6);
     const int S = 2 * k;
     const int T = 2 * k + 1;
     const int V = 2 * k + 2;
@@ -140,15 +140,18 @@ FlowSeparator compute_flow_vertex_separator(const std::vector<std::vector<NodeId
         fg[v].push_back(Edge{u, static_cast<int>(fg[u].size()) - 1, 0});
     };
 
-    // Vertex capacities: source/sink terminals have INF_CAP; interior nodes have cap 1
+    std::vector<bool> in_S(k, false);
+    std::vector<bool> in_T(k, false);
     for (int i = 0; i < k; ++i) {
-        const int cap = (i < term || i >= k - term) ? INF_CAP : 1;
-        add_edge(2 * i, 2 * i + 1, cap);
+        const bool is_term = (i < term || i >= k - term);
+        add_edge(2 * i, 2 * i + 1, is_term ? INF_CAP : 1);
     }
     for (int i = 0; i < term; ++i) {
+        in_S[i] = true;
         add_edge(S, 2 * i, INF_CAP);
     }
     for (int i = k - term; i < k; ++i) {
+        in_T[i] = true;
         add_edge(2 * i + 1, T, INF_CAP);
     }
     for (int i = 0; i < k; ++i) {
@@ -161,7 +164,7 @@ FlowSeparator compute_flow_vertex_separator(const std::vector<std::vector<NodeId
         }
     }
 
-    // Dinic's algorithm
+    // Dinic's algorithm (run incrementally as terminals grow)
     std::vector<int> level(V);
     std::vector<int> ptr(V);
     auto bfs = [&]() -> bool {
@@ -195,40 +198,95 @@ FlowSeparator compute_flow_vertex_separator(const std::vector<std::vector<NodeId
         return 0;
     };
 
-    while (bfs()) {
-        std::fill(ptr.begin(), ptr.end(), 0);
-        while (dfs(dfs, S, INF_CAP) > 0) {}
-    }
+    // Iterative FlowCutter: grow smaller side until balanced or max iterations reached
+    std::vector<FlowSeparator> frontier;
+    for (int iter = 0; iter < 8; ++iter) {
+        while (bfs()) {
+            std::fill(ptr.begin(), ptr.end(), 0);
+            while (dfs(dfs, S, INF_CAP) > 0) {}
+        }
 
-    // Recover reachable set in residual graph from S
-    std::vector<bool> vis(V, false);
-    std::queue<int> q;
-    vis[S] = true;
-    q.push(S);
-    while (!q.empty()) {
-        int u = q.front();
-        q.pop();
-        for (const auto& e : fg[u]) {
-            if (e.cap > 0 && !vis[e.to]) {
-                vis[e.to] = true;
-                q.push(e.to);
+        std::vector<bool> vis(V, false);
+        std::queue<int> q;
+        vis[S] = true;
+        q.push(S);
+        while (!q.empty()) {
+            int u = q.front();
+            q.pop();
+            for (const auto& e : fg[u]) {
+                if (e.cap > 0 && !vis[e.to]) {
+                    vis[e.to] = true;
+                    q.push(e.to);
+                }
+            }
+        }
+
+        FlowSeparator cur;
+        std::vector<int> sep_indices;
+        for (int i = 0; i < k; ++i) {
+            NodeId u = proj[i].second;
+            if (vis[2 * i] && !vis[2 * i + 1]) {
+                cur.sep.push_back(u);
+                sep_indices.push_back(i);
+            } else if (vis[2 * i]) {
+                cur.left.push_back(u);
+            } else {
+                cur.right.push_back(u);
+            }
+        }
+        cur.valid = !cur.left.empty() && !cur.right.empty();
+        if (cur.valid) {
+            frontier.push_back(std::move(cur));
+        }
+        if (sep_indices.empty() ||
+            (!frontier.empty() &&
+             std::min(frontier.back().left.size(), frontier.back().right.size()) >= static_cast<std::size_t>(k / 3))) {
+            break;
+        }
+
+        // Grow smaller side by absorbing its side + one piercing node from separator
+        const bool grow_left = (frontier.empty() ? true : frontier.back().left.size() <= frontier.back().right.size());
+        if (grow_left) {
+            for (int i = 0; i < k; ++i) {
+                if (vis[2 * i] && vis[2 * i + 1] && !in_S[i]) {
+                    in_S[i] = true;
+                    fg[2 * i][0].cap = INF_CAP;
+                    add_edge(S, 2 * i, INF_CAP);
+                }
+            }
+            int pierce = sep_indices.front();
+            if (!in_T[pierce]) {
+                in_S[pierce] = true;
+                fg[2 * pierce][0].cap = INF_CAP;
+                add_edge(S, 2 * pierce, INF_CAP);
+            } else {
+                break;
+            }
+        } else {
+            for (int i = 0; i < k; ++i) {
+                if (!vis[2 * i] && !in_T[i]) {
+                    in_T[i] = true;
+                    fg[2 * i][0].cap = INF_CAP;
+                    add_edge(2 * i + 1, T, INF_CAP);
+                }
+            }
+            int pierce = sep_indices.back();
+            if (!in_S[pierce]) {
+                in_T[pierce] = true;
+                fg[2 * pierce][0].cap = INF_CAP;
+                add_edge(2 * pierce + 1, T, INF_CAP);
+            } else {
+                break;
             }
         }
     }
 
     for (int i = 0; i < k; ++i) {
-        NodeId u = proj[i].second;
-        if (vis[2 * i] && !vis[2 * i + 1]) {
-            res.sep.push_back(u);
-        } else if (vis[2 * i]) {
-            res.left.push_back(u);
-        } else {
-            res.right.push_back(u);
-        }
-        local_idx[u] = -1;
+        local_idx[proj[i].second] = -1;
     }
-
-    res.valid = !res.left.empty() && !res.right.empty();
+    if (!frontier.empty()) {
+        res = std::move(frontier.back());
+    }
     return res;
 }
 
