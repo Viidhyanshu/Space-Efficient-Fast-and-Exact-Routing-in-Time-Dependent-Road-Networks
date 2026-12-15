@@ -15,11 +15,11 @@ A full-stack C++20 and Next.js implementation of **CATCHUp** (*Customizable Appr
 | Time-Dependent Graph & `EVAL` | §2.1 | [`backend/include/graph/td_graph.hpp`](backend/include/graph/td_graph.hpp), [`backend/src/graph/td_graph.cpp`](backend/src/graph/td_graph.cpp) |
 | `TD-Dijkstra` & `TD-Profile-Dijkstra` Oracles | §2.1 | [`backend/src/algorithms/td_dijkstra.cpp`](backend/src/algorithms/td_dijkstra.cpp), [`backend/src/algorithms/td_profile_dijkstra.cpp`](backend/src/algorithms/td_profile_dijkstra.cpp) |
 | 16-byte `Expansion` Triples & `CCHGraph` Supergraph | §2.2 | [`backend/include/cch/cch_graph.hpp`](backend/include/cch/cch_graph.hpp), [`backend/src/cch/cch_graph.cpp`](backend/src/cch/cch_graph.cpp) |
-| Phase 1: Minimum-Degree & Flow-Based Inertial Nested Dissection | §2.2 | [`backend/src/cch/contraction_order.cpp`](backend/src/cch/contraction_order.cpp) |
+| Phase 1: Minimum-Degree & Iterative FlowCutter Inertial Nested Dissection | §2.2 | [`backend/src/cch/contraction_order.cpp`](backend/src/cch/contraction_order.cpp) |
 | Phase 2: Precustomization, Algorithm 1 (`LowerTriangleRelax`), & Parallel `customize_cch` | §2.3 (Algs 1, 5) | [`backend/src/cch/cch_customization.cpp`](backend/src/cch/cch_customization.cpp) |
 | Algorithms 2–4 (`Eval`, `Unpack`, Interval `ReconstructTravelTimeFunction`) | §2.3–§2.4 (Algs 2–4) | [`backend/src/cch/cch_ops.cpp`](backend/src/cch/cch_ops.cpp) |
-| Phase 3: `CCH-EA` Query (Elimination-Tree Corridor, A\*, Lazy Unpacking) | §2.4.1 | [`backend/src/algorithms/cch_ea.cpp`](backend/src/algorithms/cch_ea.cpp) |
-| Phase 3: `CCH-Profile` (Elimination-Tree Corridor, Shortcut Contraction, Alg 6 `UNPACKPATHS`/`COMBINE`) & `CCH-Interval` | §2.4.2 (Alg 6) | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
+| Phase 3: `CCH-EA` Query (Elimination-Tree Corridor, A\*, One-Level Lazy Unpacking) | §2.4.1 | [`backend/src/algorithms/cch_ea.cpp`](backend/src/algorithms/cch_ea.cpp) |
+| Phase 3: `CCH-Profile` (Elimination-Tree Corridor, Lazy Bound-Pruned Contraction, Alg 6 `UNPACKPATHS`/`COMBINE`) & `CCH-Interval` | §2.4.2 (Alg 6) | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
 | HTTP Server & `RoutingEngine` Facade | — | [`backend/src/api/routing_engine.cpp`](backend/src/api/routing_engine.cpp), [`backend/src/api/http_server.cpp`](backend/src/api/http_server.cpp) |
 | Interactive MapLibre GL JS Frontend | — | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx), [`frontend/src/components/CatchupPanel/CatchupPanel.tsx`](frontend/src/components/CatchupPanel/CatchupPanel.tsx) |
 
