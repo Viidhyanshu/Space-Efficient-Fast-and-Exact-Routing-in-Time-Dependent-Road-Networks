@@ -7,7 +7,7 @@
 namespace catchup {
 
 // Breakpoint (departure_time, travel_time) in a periodic piecewise linear function.
-// 16 bytes in memory (2 x 64-bit IEEE-754 doubles), matching Section 3.3.1 (Fig. 10).
+// 16 bytes in memory (2 x 64-bit IEEE-754 doubles), matching Section 2.1 / 2.3.
 struct Breakpoint {
     Timestamp departure_time = 0.0;
     Duration travel_time = 0.0;

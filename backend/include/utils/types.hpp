@@ -21,7 +21,7 @@ inline constexpr Timestamp DEFAULT_PERIOD = 86400.0;
 // Numerical tolerance for piecewise linear sweep comparisons
 inline constexpr double EPS = 1e-9;
 
-// Default customization approximation parameters from Section 3.3.1:
+// Default customization approximation parameters from Section 2.3:
 // threshold beta = 1000 breakpoints, max error epsilon = 1.0 s
 inline constexpr std::size_t DEFAULT_APPROX_THRESHOLD_BETA = 1000;
 inline constexpr Duration DEFAULT_APPROX_EPSILON = 1.0;

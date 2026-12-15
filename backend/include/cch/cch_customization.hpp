@@ -8,7 +8,7 @@
 
 namespace catchup {
 
-// Working state of a directed CCH arc during customization (Section 3.3.1).
+// Working state of a directed CCH arc during customization (Section 2.3).
 // Invariant: when relevant == true,
 //   - if exact == true:  lower is the exact travel time profile f_a (upper is empty).
 //   - if exact == false: lower(tau) <= f_a(tau) <= upper(tau) for all tau in [0, period).
@@ -30,7 +30,7 @@ struct ArcWorkingState {
                                          Duration epsilon = DEFAULT_APPROX_EPSILON);
 };
 
-// Algorithm 1: LowerTriangleRelax (Section 3.3.1).
+// Algorithm 1: LowerTriangleRelax (Section 2.3).
 // Relaxes target CCH arc state `target` using lower-triangle candidate (s1, s2),
 // where s1 is the first arc (u -> w) and s2 is the second arc (w -> v).
 // Returns true if the triangle (s1, s2) is not strictly dominated and may contribute
@@ -51,7 +51,7 @@ struct CustomizationStats {
     double elapsed_ms = 0.0;
 };
 
-// Phase 2: Full CCH Customization (Section 3.3.1).
+// Phase 2: Full CCH Customization (Section 2.3, Algorithm 5).
 // Processes CCH edges bottom-up in contraction order, running Algorithm 1 (LowerTriangleRelax)
 // on all lower triangles and populating min_tt, max_tt, and expansions.
 CustomizationStats customize_cch(CCHGraph& cch,

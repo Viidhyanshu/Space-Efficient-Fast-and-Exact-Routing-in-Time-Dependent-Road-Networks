@@ -8,7 +8,7 @@
 
 namespace catchup {
 
-// 16-byte expansion triple (Section 3.1 / 3.3).
+// 16-byte expansion triple (Section 2.2).
 // Represents either:
 //   - An original input arc: (orig_arc_id, INVALID_ARC, start_time)
 //   - A lower triangle:      (first_cch_arc, second_cch_arc, start_time)
