@@ -2,11 +2,34 @@
 #include "cch/cch_ops.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <queue>
 #include <utility>
 #include <vector>
 
 namespace catchup {
+
+namespace {
+
+Timestamp normalize_ea_time(Timestamp tau, Timestamp period) {
+    Timestamp m = std::fmod(tau, period);
+    if (m < 0.0) m += period;
+    if (m >= period) m -= period;
+    return m;
+}
+
+const Expansion& find_ea_expansion(const std::vector<Expansion>& expansions,
+                                     Timestamp tau_mod) {
+    auto it = std::upper_bound(
+        expansions.begin(), expansions.end(), tau_mod + EPS,
+        [](Timestamp t, const Expansion& e) { return t < e.start_time; });
+    if (it == expansions.begin()) {
+        return expansions.back();
+    }
+    return *(it - 1);
+}
+
+} // namespace
 
 CCHEarliestArrival::CCHEarliestArrival(const CCHGraph& cch, const TimeDependentGraph& graph)
     : cch_(cch), graph_(graph) {}
@@ -106,15 +129,20 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         }
     }
 
-    // 2. Unified Corridor A* with Lazy Shortcut Unpacking
-    // Queue entries are either:
-    //   - Settled node expansion: arc_id == INVALID_ARC (settle node `u` at `d`)
-    //   - Lazy arc evaluation:    arc_id != INVALID_ARC (evaluate `arc_id` at `d`, relax `arc.to`)
+    // 2. Unified Corridor A* with One-Level-at-a-Time Lazy Shortcut Unpacking
+    struct Continuation {
+        ArcId second_arc = INVALID_ARC;
+        uint32_t next_cont = INVALID_ARC;
+    };
+
     struct PQEntry {
         Duration f_score;
         Duration d;
-        NodeId node;
-        ArcId arc_id;
+        Duration rem_min_tt;
+        NodeId node;        // For node settle: u; for arc eval: final target v of top_arc
+        ArcId arc_id;       // INVALID_ARC => settle node; else evaluate arc_id one level
+        ArcId top_arc;      // Top-level CCH arc being evaluated
+        uint32_t cont_id;   // Continuation stack index (INVALID_ARC if none)
         bool is_down;
         bool operator>(const PQEntry& o) const {
             if (f_score != o.f_score) return f_score > o.f_score;
@@ -122,6 +150,7 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         }
     };
 
+    std::vector<Continuation> conts;
     std::vector<Duration> up_dist(n, INF_TIME);
     std::vector<ArcId> up_parent_arc(n, INVALID_ARC);
     std::vector<Duration> down_dist(n, INF_TIME);
@@ -129,10 +158,10 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
 
     std::priority_queue<PQEntry, std::vector<PQEntry>, std::greater<PQEntry>> pq;
     up_dist[source] = 0.0;
-    pq.push(PQEntry{up_to_target[source], 0.0, source, INVALID_ARC, false});
+    pq.push(PQEntry{up_to_target[source], 0.0, 0.0, source, INVALID_ARC, INVALID_ARC, INVALID_ARC, false});
     if (in_t_anc[source]) {
         down_dist[source] = 0.0;
-        pq.push(PQEntry{bwd_min[source], 0.0, source, INVALID_ARC, true});
+        pq.push(PQEntry{bwd_min[source], 0.0, 0.0, source, INVALID_ARC, INVALID_ARC, INVALID_ARC, true});
     }
 
     while (!pq.empty()) {
@@ -144,36 +173,71 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
         ++res.queue_pops;
 
         if (cur.arc_id != INVALID_ARC) {
-            // Lazy arc evaluation on pop
+            // One-level lazy arc unpacking / evaluation on pop
             const CCHArc& arc = cch_.arc(cur.arc_id);
-            const NodeId v = arc.to;
-            const Duration prev_best = cur.is_down ? down_dist[v] : up_dist[v];
-            if (cur.d + arc.min_tt >= prev_best - EPS) continue;
+            const NodeId final_v = cur.node;
+            const Duration h_v = cur.is_down ? bwd_min[final_v] : up_to_target[final_v];
+            const Duration prev_best = cur.is_down ? down_dist[final_v] : up_dist[final_v];
+            if (cur.d + arc.min_tt + cur.rem_min_tt >= prev_best - EPS) continue;
 
-            const Duration w = cch_eval(cch_, graph_, cur.arc_id, departure_time + cur.d);
+            ArcId orig_to_eval = INVALID_ARC;
+            if (arc.expansions.empty()) {
+                orig_to_eval = arc.orig_arc;
+            } else {
+                const Timestamp tau_mod = normalize_ea_time(departure_time + cur.d, DEFAULT_PERIOD);
+                const Expansion& exp = find_ea_expansion(arc.expansions, tau_mod);
+                if (exp.is_original()) {
+                    orig_to_eval = exp.first_arc;
+                } else if (exp.is_triangle()) {
+                    // Push first_arc one level down, deferring second_arc on continuation stack
+                    const ArcId a1 = exp.first_arc;
+                    const ArcId a2 = exp.second_arc;
+                    const uint32_t new_cont = static_cast<uint32_t>(conts.size());
+                    conts.push_back(Continuation{a2, cur.cont_id});
+                    const Duration new_rem = cur.rem_min_tt + cch_.arc(a2).min_tt;
+                    const Duration lb_f = cur.d + cch_.arc(a1).min_tt + new_rem + h_v;
+                    if (lb_f <= best_upper + EPS) {
+                        pq.push(PQEntry{lb_f, cur.d, new_rem, final_v, a1, cur.top_arc, new_cont, cur.is_down});
+                    }
+                    continue;
+                }
+            }
+
+            if (orig_to_eval == INVALID_ARC) continue;
+            const Duration w = graph_.arc(orig_to_eval).profile.evaluate(departure_time + cur.d);
             ++res.evaluated_ttfs;
             if (w >= INF_TIME) continue;
 
             const Duration nd = cur.d + w;
+            if (cur.cont_id != INVALID_ARC) {
+                const Continuation& c = conts[cur.cont_id];
+                const Duration next_rem = cur.rem_min_tt - cch_.arc(c.second_arc).min_tt;
+                const Duration lb_f = nd + cch_.arc(c.second_arc).min_tt + next_rem + h_v;
+                if (lb_f <= best_upper + EPS) {
+                    pq.push(PQEntry{lb_f, nd, next_rem, final_v, c.second_arc, cur.top_arc, c.next_cont, cur.is_down});
+                }
+                continue;
+            }
+
             if (nd < prev_best - EPS) {
                 if (cur.is_down) {
-                    down_dist[v] = nd;
-                    down_parent_arc[v] = cur.arc_id;
-                    if (v == target) {
+                    down_dist[final_v] = nd;
+                    down_parent_arc[final_v] = cur.top_arc;
+                    if (final_v == target) {
                         best_upper = std::min(best_upper, nd);
                     }
-                    pq.push(PQEntry{nd + bwd_min[v], nd, v, INVALID_ARC, true});
+                    pq.push(PQEntry{nd + bwd_min[final_v], nd, 0.0, final_v, INVALID_ARC, INVALID_ARC, INVALID_ARC, true});
                 } else {
-                    up_dist[v] = nd;
-                    up_parent_arc[v] = cur.arc_id;
-                    pq.push(PQEntry{nd + up_to_target[v], nd, v, INVALID_ARC, false});
-                    if (in_t_anc[v] && nd < down_dist[v] - EPS) {
-                        down_dist[v] = nd;
-                        down_parent_arc[v] = INVALID_ARC;
-                        if (v == target) {
+                    up_dist[final_v] = nd;
+                    up_parent_arc[final_v] = cur.top_arc;
+                    pq.push(PQEntry{nd + up_to_target[final_v], nd, 0.0, final_v, INVALID_ARC, INVALID_ARC, INVALID_ARC, false});
+                    if (in_t_anc[final_v] && nd < down_dist[final_v] - EPS) {
+                        down_dist[final_v] = nd;
+                        down_parent_arc[final_v] = INVALID_ARC;
+                        if (final_v == target) {
                             best_upper = std::min(best_upper, nd);
                         }
-                        pq.push(PQEntry{nd + bwd_min[v], nd, v, INVALID_ARC, true});
+                        pq.push(PQEntry{nd + bwd_min[final_v], nd, 0.0, final_v, INVALID_ARC, INVALID_ARC, INVALID_ARC, true});
                     }
                 }
             }
@@ -194,7 +258,7 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
                 const Duration lb_f = d + arc.min_tt + bwd_min[v];
                 if (lb_f > best_upper + EPS) continue;
                 if (d + arc.min_tt >= down_dist[v] - EPS) continue;
-                pq.push(PQEntry{lb_f, d, v, a, true});
+                pq.push(PQEntry{lb_f, d, 0.0, v, a, a, INVALID_ARC, true});
             }
         } else {
             if (d > up_dist[u] + EPS) continue;
@@ -205,7 +269,7 @@ EarliestArrivalResult CCHEarliestArrival::query(NodeId source,
                 const Duration lb_f = d + arc.min_tt + up_to_target[v];
                 if (lb_f > best_upper + EPS) continue;
                 if (d + arc.min_tt >= up_dist[v] - EPS) continue;
-                pq.push(PQEntry{lb_f, d, v, a, false});
+                pq.push(PQEntry{lb_f, d, 0.0, v, a, a, INVALID_ARC, false});
             }
         }
     }
