@@ -287,6 +287,8 @@ bool lower_triangle_relax(ArcWorkingState& target,
         tri_upper = TravelTimeProfile::link(s2.upper_or_lower(), s1.upper_or_lower());
     }
 
+    const std::size_t mid_beta = (beta > 0) ? (2 * beta) : 0;
+
     if (!target.relevant) {
         target.relevant = true;
         target.exact = tri_exact;
@@ -295,17 +297,13 @@ bool lower_triangle_relax(ArcWorkingState& target,
             target.upper = std::move(tri_upper);
         }
         refresh_scalar_bounds(target);
-        maybe_approximate(target, beta, epsilon);
+        maybe_approximate(target, mid_beta, epsilon);
         return true;
     }
 
     // Check if tri_lower can beat target's current upper bound at any departure time.
     const TravelTimeProfile& cur_upper = target.upper_or_lower();
     if (TravelTimeProfile::dominates(cur_upper, tri_lower)) {
-        // cur_upper(tau) <= tri_lower(tau) for all tau:
-        // Wait: if cur_upper == tri_lower everywhere, could it tie?
-        // Strictly speaking, dominates(a, b) means a(tau) <= b(tau) for all tau,
-        // so target already achieves <= tri_lower everywhere.
         return false;
     }
 
@@ -314,7 +312,7 @@ bool lower_triangle_relax(ArcWorkingState& target,
         const bool improved = has_any_second(m.intervals);
         target.lower = std::move(m.merged);
         refresh_scalar_bounds(target);
-        maybe_approximate(target, beta, epsilon);
+        maybe_approximate(target, mid_beta, epsilon);
         return improved;
     }
 
@@ -327,7 +325,7 @@ bool lower_triangle_relax(ArcWorkingState& target,
     target.lower = std::move(m_low.merged);
     target.upper = std::move(m_up.merged);
     refresh_scalar_bounds(target);
-    maybe_approximate(target, beta, epsilon);
+    maybe_approximate(target, mid_beta, epsilon);
     return true;
 }
 
@@ -538,11 +536,17 @@ CustomizationStats customize_cch(CCHGraph& cch,
             }
 
             if (states[up_uv].relevant) {
+                const std::size_t before_up = state_bps(states[up_uv]);
+                maybe_approximate(states[up_uv], beta, epsilon);
+                ls.added_breakpoints = ls.added_breakpoints - before_up + state_bps(states[up_uv]);
                 finalize_arc_expansions(cch, graph, states, up_uv, up_cands);
                 ++ls.relevant_arcs;
                 ls.total_expansions += cch.arc(up_uv).expansions.size();
             }
             if (states[down_vu].relevant) {
+                const std::size_t before_down = state_bps(states[down_vu]);
+                maybe_approximate(states[down_vu], beta, epsilon);
+                ls.added_breakpoints = ls.added_breakpoints - before_down + state_bps(states[down_vu]);
                 finalize_arc_expansions(cch, graph, states, down_vu, down_cands);
                 ++ls.relevant_arcs;
                 ls.total_expansions += cch.arc(down_vu).expansions.size();
