@@ -9,7 +9,6 @@ frontend/.next/
 frontend/node_modules/
 frontend/out/
 
-# OS & editor files
-.DS_Store
+
 *.swp
 *.log
