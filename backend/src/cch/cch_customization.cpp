@@ -95,29 +95,48 @@ void finalize_arc_expansions(CCHGraph& cch,
     const Timestamp P = DEFAULT_PERIOD;
     const TravelTimeProfile& target_upper = st.upper_or_lower();
 
+    // Shift target_upper up slightly once so ties are preserved as active
+    std::vector<Breakpoint> up_bps = target_upper.breakpoints();
+    for (auto& bp : up_bps) bp.travel_time += 1e-6;
+    TravelTimeProfile upper_tol(std::move(up_bps), P);
+
     // Compute candidate lower bounds and find sub-intervals where each candidate is not
     // strictly dominated by target_upper (i.e., L_i(tau) <= target_upper(tau) + 1e-6).
-    std::vector<std::pair<Timestamp, Timestamp>> split_points;
     std::vector<Timestamp> boundaries = {0.0, P};
     std::vector<std::vector<DominanceInterval>> cand_active(candidates.size());
+    std::size_t active_candidates = 0;
+    std::size_t last_active_idx = 0;
 
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const auto& p = candidates[i];
-        TravelTimeProfile cand_lb = (p.second == INVALID_ARC)
+        const Duration cand_min = (p.second == INVALID_ARC)
+            ? graph.arc(p.first).profile.min_travel_time()
+            : (states[p.first].min_tt + states[p.second].min_tt);
+        if (cand_min > st.max_tt + 1e-6) {
+            continue;
+        }
+
+        const TravelTimeProfile cand_lb = (p.second == INVALID_ARC)
             ? graph.arc(p.first).profile
             : TravelTimeProfile::link(states[p.second].lower, states[p.first].lower);
 
-        // Shift target_upper up slightly so ties are preserved as active
-        std::vector<Breakpoint> up_bps = target_upper.breakpoints();
-        for (auto& bp : up_bps) bp.travel_time += 1e-6;
-        TravelTimeProfile upper_tol(std::move(up_bps), P);
-
         auto m = TravelTimeProfile::merge(upper_tol, cand_lb);
+        if (!has_any_second(m.intervals)) {
+            continue;
+        }
         cand_active[i] = std::move(m.intervals);
+        ++active_candidates;
+        last_active_idx = i;
         for (const auto& iv : cand_active[i]) {
             boundaries.push_back(iv.start);
             boundaries.push_back(iv.end);
         }
+    }
+
+    if (active_candidates == 1) {
+        const auto& p = candidates[last_active_idx];
+        cch_arc.expansions.push_back(Expansion{p.first, p.second, 0.0});
+        return;
     }
 
     std::sort(boundaries.begin(), boundaries.end());
