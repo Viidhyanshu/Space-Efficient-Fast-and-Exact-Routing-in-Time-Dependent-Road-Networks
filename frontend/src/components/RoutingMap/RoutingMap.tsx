@@ -508,6 +508,14 @@ export default function RoutingMap({
     });
     styleThemeRef.current = theme;
 
+    // Supply a 1x1 transparent fallback for POI icons absent from the style sprite
+    // (e.g. swimming_pool, gate, office, bollard, atm, lift_gate, etc.).
+    map.setMissingStyleImageResolver((id) => {
+      if (!map.hasImage(id)) {
+        map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });
+      }
+    });
+
     map.addControl(new ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-right");
     map.on("rotate", () => {
       onBearingChangeRef.current?.(map.getBearing());
