@@ -77,7 +77,7 @@ export default function CompassButton({
       onDoubleClick={onResetNorth}
       aria-label="Drag to rotate map, double-click to reset North"
       title="Drag to rotate in any direction • Double-click for North"
-      className={`fixed top-4 right-3 z-20 w-12 h-12 flex items-center justify-center rounded-full shadow-md border backdrop-blur-md transition cursor-grab active:cursor-grabbing select-none touch-none ${
+      className={`fixed top-3 right-3 sm:top-4 sm:right-3 z-20 w-12 h-12 flex items-center justify-center rounded-full shadow-md border backdrop-blur-md transition cursor-grab active:cursor-grabbing select-none touch-none ${
         isDark
           ? "bg-slate-900/90 border-slate-700 text-slate-100 hover:bg-slate-800"
           : "bg-white/95 border-slate-200 text-slate-800 hover:bg-slate-100"

@@ -43,9 +43,9 @@ export default function TravelModeBar({
   const isDark = theme === "dark";
 
   return (
-    <div className="pt-5 pb-2 pl-4 pr-7">
+    <div className="pt-3.5 sm:pt-5 pb-2 px-3 sm:pl-4 sm:pr-7">
       <div className="relative flex items-center justify-center pr-8">
-        <div className="flex items-center justify-center gap-1.5">
+        <div className="flex items-center justify-center gap-2.5 sm:gap-1.5">
           {MODES.map((m) => {
             const active = mode === m.id;
             return (
@@ -55,7 +55,7 @@ export default function TravelModeBar({
                 onClick={() => onChangeMode(m.id)}
                 title={m.label}
                 aria-label={m.label}
-                className={`inline-flex items-center justify-center leading-none px-4 py-2 rounded-full transition cursor-pointer ${
+                className={`inline-flex items-center justify-center leading-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-full transition cursor-pointer ${
                   active
                     ? isDark
                       ? "bg-sky-500/25 text-sky-300"

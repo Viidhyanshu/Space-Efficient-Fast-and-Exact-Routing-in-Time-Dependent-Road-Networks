@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { MapTheme } from "@/components/ThemeToggle";
 import type {
   EngineStats,
@@ -19,6 +20,7 @@ export interface CatchupPanelProps {
   onSimulateTraffic: () => void;
   backendConnected: boolean;
   loading: boolean;
+  directionsOpen?: boolean;
 }
 
 function formatClock(sec: number): string {
@@ -46,7 +48,16 @@ export default function CatchupPanel({
   onSimulateTraffic,
   backendConnected,
   loading,
+  directionsOpen = false,
 }: CatchupPanelProps) {
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 640) {
+      setCollapsed(true);
+    }
+  }, []);
+
   const isDark = theme === "dark";
   const cardCls = isDark
     ? "bg-slate-900/92 text-slate-100 border-slate-700/80"
@@ -80,27 +91,62 @@ export default function CatchupPanel({
 
   return (
     <div
-      className={`fixed bottom-4 right-16 z-30 w-[340px] max-w-[calc(100vw-5rem)] rounded-2xl border p-3.5 shadow-xl backdrop-blur-md ${cardCls}`}
+      className={`${
+        directionsOpen ? "hidden sm:block " : ""
+      }fixed bottom-3 left-3 right-[4.25rem] sm:left-auto sm:right-16 sm:bottom-4 sm:w-[340px] z-30 rounded-2xl border p-3 sm:p-3.5 shadow-xl backdrop-blur-md ${cardCls}`}
     >
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2">
+      <div className={`flex items-center justify-between gap-2 ${collapsed ? "" : "mb-2"}`}>
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          aria-expanded={!collapsed}
+          className="flex items-center gap-2 min-w-0 cursor-pointer text-left"
+        >
           <span
-            className={`inline-block h-2.5 w-2.5 rounded-full ${
+            className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
               backendConnected ? "bg-emerald-500" : "bg-amber-500"
             }`}
           />
-          <span className="text-xs font-semibold tracking-wide uppercase">
-            CATCHUp TD-CCH Engine
+          <span className="text-[11px] sm:text-xs font-semibold tracking-wide uppercase truncate">
+            CATCHUp TD-CCH
           </span>
+        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {stats ? (
+            <span className={`text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full font-mono ${pillCls}`}>
+              {stats.nodes}N · {(stats.expansion_memory_bytes / 1024).toFixed(1)} KB
+            </span>
+          ) : (
+            <span className={`text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full font-mono ${pillCls}`}>
+              {formatClock(departureSec)}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand CATCHUp panel" : "Collapse CATCHUp panel"}
+            className={`p-1 rounded-full transition cursor-pointer ${
+              isDark ? "hover:bg-slate-800 text-slate-300" : "hover:bg-slate-100 text-slate-600"
+            }`}
+          >
+            <svg
+              className={`w-3.5 h-3.5 transition-transform ${collapsed ? "rotate-180" : ""}`}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
         </div>
-        {stats && (
-          <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono ${pillCls}`}>
-            {stats.nodes}N · {(stats.expansion_memory_bytes / 1024).toFixed(1)} KB
-          </span>
-        )}
       </div>
 
-      {/* Departure Time Slider */}
+      {!collapsed && (
+        <>
+          {/* Departure Time Slider */}
       <div className="mb-2.5">
         <div className="flex items-center justify-between text-xs mb-1">
           <span className={subCls}>Departure Time</span>
@@ -205,6 +251,8 @@ export default function CatchupPanel({
         >
           Simulate 3× Congestion &amp; Re-Customize
         </button>
+      )}
+        </>
       )}
     </div>
   );

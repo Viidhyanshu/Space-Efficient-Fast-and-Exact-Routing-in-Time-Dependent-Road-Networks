@@ -282,7 +282,7 @@ export default function Home() {
   );
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden">
+    <main className="relative w-screen h-[100dvh] overflow-hidden">
       {/* Top-left Search Bar or Directions Panel */}
       {directionsOpen ? (
         <DirectionsPanel
@@ -319,7 +319,7 @@ export default function Home() {
       />
 
       {/* Bottom-right control stack: Theme -> GPS -> Zoom (above ScaleControl) */}
-      <div className="fixed bottom-16 right-3 z-20 flex flex-col items-center gap-2">
+      <div className="fixed bottom-20 sm:bottom-16 right-3 z-20 flex flex-col items-center gap-2">
         <ThemeToggle
           theme={theme}
           onToggle={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
@@ -343,6 +343,7 @@ export default function Home() {
         onSimulateTraffic={handleSimulateTraffic}
         backendConnected={backendConnected}
         loading={routingLoading}
+        directionsOpen={directionsOpen}
       />
 
       <RoutingMap

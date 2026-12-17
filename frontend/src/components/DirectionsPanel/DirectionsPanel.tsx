@@ -290,7 +290,7 @@ export default function DirectionsPanel({
 
   return (
     <aside
-      className={`fixed top-0 left-0 z-30 h-screen w-full max-w-[420px] rounded-r-[50px] shadow-2xl border-r flex flex-col transition-transform duration-250 ${
+      className={`fixed top-0 left-0 z-30 h-[100dvh] w-screen sm:h-screen sm:w-full sm:max-w-[420px] rounded-none sm:rounded-r-[50px] shadow-2xl sm:border-r flex flex-col transition-transform duration-250 ${
         collapsed ? "-translate-x-full" : "translate-x-0"
       } ${
         isDark
@@ -298,13 +298,13 @@ export default function DirectionsPanel({
           : "bg-white border-slate-200 text-slate-900"
       }`}
     >
-      {/* Right-edge collapse/expand tab handle (like Google Maps) */}
+      {/* Right-edge collapse/expand tab handle (like Google Maps, desktop/tablet) */}
       <button
         type="button"
         onClick={() => setCollapsed((prev) => !prev)}
         aria-label={collapsed ? "Expand directions panel" : "Collapse directions panel"}
         title={collapsed ? "Expand panel" : "Collapse panel"}
-        className={`absolute top-1/2 -translate-y-1/2 left-full w-6 h-12 rounded-r-lg shadow-md border border-l-0 flex items-center justify-center transition cursor-pointer ${
+        className={`hidden sm:flex absolute top-1/2 -translate-y-1/2 left-full w-6 h-12 rounded-r-lg shadow-md border border-l-0 items-center justify-center transition cursor-pointer ${
           isDark
             ? "bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-900"
             : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -331,7 +331,7 @@ export default function DirectionsPanel({
       />
 
       {/* Origin & Destination Inputs */}
-      <div className="px-4 pt-3 pb-4 flex items-center gap-3">
+      <div className="px-3 sm:px-4 pt-2.5 sm:pt-3 pb-3 sm:pb-4 flex items-center gap-2 sm:gap-3">
         {/* Left route-dots indicator aligned to the two h-10 inputs */}
         <div className="flex flex-col items-center shrink-0 w-5">
           <div className="h-10 flex items-center justify-center">

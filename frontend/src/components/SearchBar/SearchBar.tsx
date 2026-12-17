@@ -101,7 +101,7 @@ export default function SearchBar({
   return (
     <div
       ref={containerRef}
-      className="fixed top-4 left-4 z-20 w-[calc(100vw-5rem)] max-w-[380px]"
+      className="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 w-[calc(100vw-5.5rem)] sm:w-[calc(100vw-5rem)] max-w-[380px]"
     >
       <form
         onSubmit={handleSubmit}
