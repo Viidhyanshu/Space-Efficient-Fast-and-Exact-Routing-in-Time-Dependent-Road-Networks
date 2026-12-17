@@ -145,8 +145,67 @@ void run_graph_benchmark(const std::string& label,
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << "CATCHUp Benchmark Suite (Space-Efficient, Fast and Exact Time-Dependent Routing)\n\n";
+
+    std::size_t beta = DEFAULT_APPROX_THRESHOLD_BETA;
+    std::string graph_path;
+    std::string dimacs_gr;
+    std::string dimacs_co;
+    std::string dimacs_td;
+    std::string csv_nodes;
+    std::string csv_edges;
+    std::string osm_path;
+    int custom_rows = 0;
+    int custom_cols = 0;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--beta" && i + 1 < argc) {
+            beta = static_cast<std::size_t>(std::stoul(argv[++i]));
+        } else if (arg == "--graph" && i + 1 < argc) {
+            graph_path = argv[++i];
+        } else if (arg == "--dimacs" && i + 1 < argc) {
+            dimacs_gr = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-') dimacs_co = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-') dimacs_td = argv[++i];
+        } else if (arg == "--csv" && i + 2 < argc) {
+            csv_nodes = argv[++i];
+            csv_edges = argv[++i];
+        } else if (arg == "--osm" && i + 1 < argc) {
+            osm_path = argv[++i];
+        } else if (arg == "--grid" && i + 2 < argc) {
+            custom_rows = std::stoi(argv[++i]);
+            custom_cols = std::stoi(argv[++i]);
+        }
+    }
+
+    if (!dimacs_gr.empty()) {
+        run_graph_benchmark("DIMACS (" + dimacs_gr + ")",
+                            load_dimacs_from_files(dimacs_gr, dimacs_co, dimacs_td), beta, false);
+        return 0;
+    }
+    if (!csv_nodes.empty()) {
+        run_graph_benchmark("CSV (" + csv_nodes + ")",
+                            load_csv_from_files(csv_nodes, csv_edges), beta, false);
+        return 0;
+    }
+    if (!osm_path.empty()) {
+        run_graph_benchmark("OSM JSON (" + osm_path + ")",
+                            load_osm_json_from_file(osm_path), beta, false);
+        return 0;
+    }
+    if (!graph_path.empty()) {
+        run_graph_benchmark("Graph (" + graph_path + ")",
+                            load_graph_from_file(graph_path), beta, false);
+        return 0;
+    }
+    if (custom_rows > 0 && custom_cols > 0) {
+        run_graph_benchmark("Grid " + std::to_string(custom_rows) + "x" + std::to_string(custom_cols),
+                            generate_city_grid(custom_rows, custom_cols), beta, false);
+        return 0;
+    }
+
     run_graph_benchmark("Grid 10x10", generate_city_grid(10, 10));
     run_graph_benchmark("Grid 20x20", generate_city_grid(20, 20));
     run_graph_benchmark("Grid 30x30", generate_city_grid(30, 30));
