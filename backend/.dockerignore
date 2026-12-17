@@ -1,0 +1,5 @@
+bin/
+src/**/*.o
+*.o
+*.dSYM
+data/raw/
