@@ -4,6 +4,7 @@
 #include <fstream>
 #include <limits>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -173,6 +174,157 @@ TimeDependentGraph load_graph_from_file(const std::string& path) {
         throw std::runtime_error("Cannot open graph file: " + path);
     }
     return load_graph_from_stream(file);
+}
+
+TimeDependentGraph load_dimacs_from_streams(std::istream& gr_in,
+                                            std::istream* co_in,
+                                            std::istream* td_in,
+                                            double weight_to_seconds,
+                                            bool synthesize_rush_hour) {
+    struct RawEdge {
+        NodeId u;
+        NodeId v;
+        double weight;
+    };
+
+    std::size_t n = 0;
+    std::size_t m_hint = 0;
+    bool saw_header = false;
+    std::vector<RawEdge> raw_edges;
+    std::string line;
+
+    while (std::getline(gr_in, line)) {
+        if (line.empty() || line[0] == 'c') continue;
+        std::istringstream iss(line);
+        char kind = 0;
+        iss >> kind;
+        if (kind == 'p') {
+            std::string fmt;
+            if (!(iss >> fmt >> n >> m_hint)) {
+                throw std::runtime_error("Invalid DIMACS .gr problem line");
+            }
+            saw_header = true;
+            raw_edges.reserve(m_hint);
+        } else if (kind == 'a') {
+            std::size_t u1 = 0, v1 = 0;
+            double w = 0.0;
+            if (!(iss >> u1 >> v1 >> w) || u1 == 0 || v1 == 0) {
+                throw std::runtime_error("Invalid DIMACS .gr arc line");
+            }
+            n = std::max(n, std::max(u1, v1));
+            raw_edges.push_back(RawEdge{static_cast<NodeId>(u1 - 1), static_cast<NodeId>(v1 - 1), w});
+        }
+    }
+
+    if (!saw_header && raw_edges.empty()) {
+        throw std::runtime_error("Empty or invalid DIMACS .gr stream");
+    }
+
+    std::vector<NodeLocation> locs(n, NodeLocation{0.0, 0.0});
+    if (co_in != nullptr) {
+        while (std::getline(*co_in, line)) {
+            if (line.empty() || line[0] == 'c' || line[0] == 'p') continue;
+            std::istringstream iss(line);
+            char kind = 0;
+            iss >> kind;
+            if (kind == 'v') {
+                std::size_t id1 = 0;
+                double x = 0.0, y = 0.0;
+                if (!(iss >> id1 >> x >> y) || id1 == 0 || id1 > n) continue;
+                double lon = (std::abs(x) > 180.0) ? (x * 1e-6) : x;
+                double lat = (std::abs(y) > 90.0) ? (y * 1e-6) : y;
+                locs[id1 - 1] = NodeLocation{lat, lon};
+            }
+        }
+    }
+
+    TimeDependentGraph graph;
+    for (std::size_t i = 0; i < n; ++i) {
+        graph.add_node(locs[i].lat, locs[i].lon);
+    }
+
+    // Track (u, v) -> ArcId if we need to overlay .td profiles
+    std::vector<std::vector<std::pair<NodeId, ArcId>>> uv_arcs;
+    if (td_in != nullptr) {
+        uv_arcs.resize(n);
+    }
+
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> sev_dist(0.25, 0.95);
+    for (const auto& re : raw_edges) {
+        if (re.u >= n || re.v >= n || re.u == re.v) continue;
+        Duration ff = std::max(1.0, re.weight * weight_to_seconds);
+        TravelTimeProfile prof = (td_in == nullptr && synthesize_rush_hour)
+            ? generate_rush_hour_profile(ff, sev_dist(rng), sev_dist(rng), 24)
+            : TravelTimeProfile::constant(ff);
+        ArcId aid = graph.add_arc(re.u, re.v, std::move(prof), true);
+        if (td_in != nullptr) {
+            uv_arcs[re.u].emplace_back(re.v, aid);
+        }
+    }
+
+    if (td_in != nullptr) {
+        while (std::getline(*td_in, line)) {
+            if (line.empty() || line[0] == 'c' || line[0] == 'p') continue;
+            std::istringstream iss(line);
+            std::size_t u1 = 0, v1 = 0, k = 0;
+            if (!(iss >> u1 >> v1 >> k) || u1 == 0 || v1 == 0 || k == 0) continue;
+            NodeId u = static_cast<NodeId>(u1 - 1);
+            NodeId v = static_cast<NodeId>(v1 - 1);
+            if (u >= n || v >= n) continue;
+
+            std::vector<Breakpoint> bps;
+            bps.reserve(k);
+            for (std::size_t i = 0; i < k; ++i) {
+                Timestamp t = 0.0;
+                Duration d = 0.0;
+                if (!(iss >> t >> d)) break;
+                bps.push_back(Breakpoint{t, d});
+            }
+            if (bps.size() != k) continue;
+            TravelTimeProfile prof = TravelTimeProfile(std::move(bps)).enforce_fifo();
+            for (const auto& [nbr, aid] : uv_arcs[u]) {
+                if (nbr == v) {
+                    graph.update_arc_profile(aid, prof, false);
+                }
+            }
+        }
+    }
+
+    return graph;
+}
+
+TimeDependentGraph load_dimacs_from_files(const std::string& gr_path,
+                                          const std::string& co_path,
+                                          const std::string& td_path,
+                                          double weight_to_seconds,
+                                          bool synthesize_rush_hour) {
+    std::ifstream gr_file(gr_path);
+    if (!gr_file.is_open()) {
+        throw std::runtime_error("Cannot open DIMACS .gr file: " + gr_path);
+    }
+
+    std::ifstream co_file;
+    std::istream* co_ptr = nullptr;
+    if (!co_path.empty()) {
+        co_file.open(co_path);
+        if (!co_file.is_open()) {
+            throw std::runtime_error("Cannot open DIMACS .co file: " + co_path);
+        }
+        co_ptr = &co_file;
+    }
+
+    std::ifstream td_file;
+    std::istream* td_ptr = nullptr;
+    if (!td_path.empty()) {
+        td_file.open(td_path);
+        if (!td_file.is_open()) {
+            throw std::runtime_error("Cannot open DIMACS .td file: " + td_path);
+        }
+        td_ptr = &td_file;
+    }
+
+    return load_dimacs_from_streams(gr_file, co_ptr, td_ptr, weight_to_seconds, synthesize_rush_hour);
 }
 
 NodeId find_nearest_node(const TimeDependentGraph& graph, double lat, double lon) {

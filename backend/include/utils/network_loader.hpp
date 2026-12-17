@@ -35,6 +35,21 @@ TimeDependentGraph generate_city_grid(int rows,
 TimeDependentGraph load_graph_from_stream(std::istream& in);
 TimeDependentGraph load_graph_from_file(const std::string& path);
 
+// Load a 9th DIMACS Challenge graph (.gr) with optional coordinates (.co) and
+// time-dependent PLF profile overlay (.td: lines of "u v k t0 d0 ...").
+// When `td_in` is null and `synthesize_rush_hour` is true, deterministic rush-hour
+// profiles are generated from edge weights scaled by `weight_to_seconds`.
+TimeDependentGraph load_dimacs_from_streams(std::istream& gr_in,
+                                            std::istream* co_in = nullptr,
+                                            std::istream* td_in = nullptr,
+                                            double weight_to_seconds = 0.1,
+                                            bool synthesize_rush_hour = true);
+TimeDependentGraph load_dimacs_from_files(const std::string& gr_path,
+                                          const std::string& co_path = "",
+                                          const std::string& td_path = "",
+                                          double weight_to_seconds = 0.1,
+                                          bool synthesize_rush_hour = true);
+
 // Snap a (lat, lon) coordinate to the nearest node in `graph`.
 NodeId find_nearest_node(const TimeDependentGraph& graph, double lat, double lon);
 
