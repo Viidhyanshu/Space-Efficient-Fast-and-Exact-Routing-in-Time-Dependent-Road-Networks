@@ -1,7 +1,10 @@
+#include "algorithms/cch_ea.hpp"
 #include "algorithms/td_dijkstra.hpp"
 #include "algorithms/td_profile_dijkstra.hpp"
 #include "cch/cch_customization.hpp"
 #include "cch/cch_ops.hpp"
+#include "cch/contraction_order.hpp"
+#include "utils/network_loader.hpp"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -112,6 +115,21 @@ int main() {
     CustomizationStats stats3 = customize_cch(cch3, g3);
     assert(stats3.precust_pruned_arcs >= 1);
     assert(!cch3.arc(cch3.find_arc(0, 1)).is_relevant());
+
+    // Test beta=8 customization exactness on 12x12 city grid
+    TimeDependentGraph city12 = generate_city_grid(12, 12);
+    auto order12 = compute_inertial_nested_dissection_order(city12, 16);
+    CCHGraph cch12 = CCHGraph::build(city12, order12);
+    CustomizationStats stats12 = customize_cch(cch12, city12, /*beta=*/8, /*epsilon=*/1.0);
+    assert(stats12.relevant_arcs > 0 && stats12.total_expansions > 0);
+    CCHEarliestArrival ea12(cch12, city12);
+    TDDijkstra dijk12(city12);
+    for (int t = 0; t < 86400; t += 14400) {
+        auto r1 = ea12.query(0, 143, static_cast<Timestamp>(t));
+        auto r2 = dijk12.query(0, 143, static_cast<Timestamp>(t));
+        assert(r1.found && r2.found);
+        assert(approx_eq(r1.travel_time, r2.travel_time, 1e-4));
+    }
 
     std::cout << "test_cch_customization passed! (relevant_arcs=" << stats.relevant_arcs
               << ", expansions=" << stats.total_expansions << ")\n";
