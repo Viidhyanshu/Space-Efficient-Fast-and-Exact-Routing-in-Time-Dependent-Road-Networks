@@ -16,9 +16,16 @@ using namespace catchup;
 
 namespace {
 
-void run_grid_benchmark(int rows, int cols) {
-    TimeDependentGraph g = generate_city_grid(rows, cols);
+void run_graph_benchmark(const std::string& label,
+                         const TimeDependentGraph& g,
+                         std::size_t beta = DEFAULT_APPROX_THRESHOLD_BETA,
+                         bool run_profile = true) {
     const std::size_t n = g.num_nodes();
+    std::size_t input_bps = 0;
+    for (ArcId a = 0; a < static_cast<ArcId>(g.num_arcs()); ++a) {
+        input_bps += g.arc(a).profile.complexity();
+    }
+    const double input_kb = static_cast<double>(input_bps * sizeof(Breakpoint)) / 1024.0;
 
     // Phase 1: Contraction Order + CCHGraph::build
     const auto p1_t0 = std::chrono::steady_clock::now();
@@ -28,19 +35,31 @@ void run_grid_benchmark(int rows, int cols) {
     const double phase1_ms = std::chrono::duration<double, std::milli>(p1_t1 - p1_t0).count();
 
     // Phase 2: Customization
-    CustomizationStats cust = customize_cch(cch, g);
+    CustomizationStats cust = customize_cch(cch, g, beta, DEFAULT_APPROX_EPSILON);
 
-    // Space footprint of expansions (16 bytes each)
+    std::size_t single_exp_arcs = 0;
+    for (ArcId a = 0; a < static_cast<ArcId>(cch.num_arcs()); ++a) {
+        if (cch.arc(a).is_relevant() && cch.arc(a).expansions.size() == 1) {
+            ++single_exp_arcs;
+        }
+    }
+    const double single_pct = (cust.relevant_arcs > 0)
+        ? (100.0 * static_cast<double>(single_exp_arcs) / static_cast<double>(cust.relevant_arcs))
+        : 0.0;
+    const double exp_per_arc = (cust.relevant_arcs > 0)
+        ? (static_cast<double>(cust.total_expansions) / static_cast<double>(cust.relevant_arcs))
+        : 0.0;
     const double exp_kb = static_cast<double>(cust.total_expansions * sizeof(Expansion)) / 1024.0;
 
-    std::cout << "=== Grid " << rows << "x" << cols
-              << " (N=" << n << ", M=" << g.num_arcs() << ") ===\n"
+    std::cout << "=== " << label
+              << " (N=" << n << ", M=" << g.num_arcs() << ", beta=" << beta << ") ===\n"
               << std::fixed << std::setprecision(2)
               << "  Phase 1 (ND + CCH):   " << phase1_ms << " ms"
               << " | CCH edges=" << cch.num_edges() << "\n"
               << "  Phase 2 (Customize):  " << cust.elapsed_ms << " ms"
               << " | Expansions=" << cust.total_expansions
-              << " (" << exp_kb << " KB @ 16B/exp, peak_bps=" << cust.peak_working_breakpoints << ")\n";
+              << " (" << exp_kb << " KB @ 16B/exp vs " << input_kb << " KB input)"
+              << " | " << exp_per_arc << " exp/arc, " << single_pct << "% single-exp\n";
 
     // Generate 20 deterministic OD queries
     std::mt19937 rng(12345);
@@ -85,47 +104,53 @@ void run_grid_benchmark(int rows, int cols) {
               << " (avg pops=" << (dijk_pops / num_ea_queries) << ")"
               << " | Speedup=" << speedup << "x\n";
 
-    // CCH-Profile Table-4 breakdown over 5 OD pairs
-    CCHProfile profiler(cch, g);
-    double corr_ms = 0.0;
-    double reco_ms = 0.0;
-    double cont_ms = 0.0;
-    double extr_ms = 0.0;
-    double tot_ms = 0.0;
-    double iv_ms = 0.0;
-    const int num_prof_queries = 5;
+    if (run_profile) {
+        // CCH-Profile Table-4 breakdown over 5 OD pairs
+        CCHProfile profiler(cch, g);
+        double corr_ms = 0.0;
+        double reco_ms = 0.0;
+        double cont_ms = 0.0;
+        double extr_ms = 0.0;
+        double tot_ms = 0.0;
+        double iv_ms = 0.0;
+        const int num_prof_queries = 5;
 
-    for (int i = 0; i < num_prof_queries; ++i) {
-        NodeId s = node_dist(rng);
-        NodeId t = node_dist(rng);
-        auto pr = profiler.query(s, t);
-        assert(pr.found);
-        corr_ms += pr.corridor_time_ms;
-        reco_ms += pr.reconstruct_time_ms;
-        cont_ms += pr.contract_time_ms;
-        extr_ms += pr.extract_time_ms;
-        tot_ms += pr.total_time_ms;
+        for (int i = 0; i < num_prof_queries; ++i) {
+            NodeId s = node_dist(rng);
+            NodeId t = node_dist(rng);
+            auto pr = profiler.query(s, t);
+            assert(pr.found);
+            corr_ms += pr.corridor_time_ms;
+            reco_ms += pr.reconstruct_time_ms;
+            cont_ms += pr.contract_time_ms;
+            extr_ms += pr.extract_time_ms;
+            tot_ms += pr.total_time_ms;
 
-        auto ir = profiler.query_interval(s, t, 25200.0, 36000.0);
-        assert(ir.found);
-        iv_ms += ir.execution_time_ms;
+            auto ir = profiler.query_interval(s, t, 25200.0, 36000.0);
+            assert(ir.found);
+            iv_ms += ir.execution_time_ms;
+        }
+
+        std::cout << "  CCH-Profile Table-4 Breakdown (avg over 5 queries):\n"
+                  << "    Corridor=" << (corr_ms / num_prof_queries) << " ms"
+                  << " | Reconstruct=" << (reco_ms / num_prof_queries) << " ms"
+                  << " | Contract=" << (cont_ms / num_prof_queries) << " ms"
+                  << " | Extract=" << (extr_ms / num_prof_queries) << " ms"
+                  << " | Total=" << (tot_ms / num_prof_queries) << " ms\n"
+                  << "  CCH-Interval (07:00-10:00): " << (iv_ms / num_prof_queries) << " ms/query\n\n";
+    } else {
+        std::cout << "\n";
     }
-
-    std::cout << "  CCH-Profile Table-4 Breakdown (avg over 5 queries):\n"
-              << "    Corridor=" << (corr_ms / num_prof_queries) << " ms"
-              << " | Reconstruct=" << (reco_ms / num_prof_queries) << " ms"
-              << " | Contract=" << (cont_ms / num_prof_queries) << " ms"
-              << " | Extract=" << (extr_ms / num_prof_queries) << " ms"
-              << " | Total=" << (tot_ms / num_prof_queries) << " ms\n"
-              << "  CCH-Interval (07:00-10:00): " << (iv_ms / num_prof_queries) << " ms/query\n\n";
 }
 
 } // namespace
 
 int main() {
     std::cout << "CATCHUp Benchmark Suite (Space-Efficient, Fast and Exact Time-Dependent Routing)\n\n";
-    run_grid_benchmark(10, 10);
-    run_grid_benchmark(20, 20);
-    run_grid_benchmark(30, 30);
+    run_graph_benchmark("Grid 10x10", generate_city_grid(10, 10));
+    run_graph_benchmark("Grid 20x20", generate_city_grid(20, 20));
+    run_graph_benchmark("Grid 30x30", generate_city_grid(30, 30));
+    run_graph_benchmark("Grid 30x30 (beta=8)", generate_city_grid(30, 30), 8, false);
+    run_graph_benchmark("Grid 50x50", generate_city_grid(50, 50), DEFAULT_APPROX_THRESHOLD_BETA, false);
     return 0;
 }
