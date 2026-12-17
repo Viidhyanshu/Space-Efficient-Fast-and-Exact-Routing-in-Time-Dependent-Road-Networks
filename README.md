@@ -19,7 +19,8 @@ A full-stack C++20 and Next.js implementation of **CATCHUp** (*Customizable Appr
 | Phase 2: Precustomization, Algorithm 1 (`LowerTriangleRelax`), & Parallel `customize_cch` | §2.3 (Algs 1, 5) | [`backend/src/cch/cch_customization.cpp`](backend/src/cch/cch_customization.cpp) |
 | Algorithms 2–4 (`Eval`, `Unpack`, Interval `ReconstructTravelTimeFunction`) | §2.3–§2.4 (Algs 2–4) | [`backend/src/cch/cch_ops.cpp`](backend/src/cch/cch_ops.cpp) |
 | Phase 3: `CCH-EA` Query (Elimination-Tree Corridor, A\*, One-Level Lazy Unpacking) | §2.4.1 | [`backend/src/algorithms/cch_ea.cpp`](backend/src/algorithms/cch_ea.cpp) |
-| Phase 3: `CCH-Profile` (Elimination-Tree Corridor, Lazy Bound-Pruned Contraction, Alg 6 `UNPACKPATHS`/`COMBINE`) & `CCH-Interval` | §2.4.2 (Alg 6) | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
+| Phase 3: `CCH-Profile` (Elimination-Tree Corridor, Rank-Order `s–t` Shortcut Contraction, Alg 6 `UNPACKPATHS`/`COMBINE`) & `CCH-Interval` | §2.4.2 (Alg 6) | [`backend/src/algorithms/cch_profile.cpp`](backend/src/algorithms/cch_profile.cpp) |
+| Road Network Ingestion (DIMACS `.gr`/`.co`/`.td`, CSV, OSM Overpass JSON, Synthetic Grid) | — | [`backend/src/utils/network_loader.cpp`](backend/src/utils/network_loader.cpp) |
 | HTTP Server & `RoutingEngine` Facade | — | [`backend/src/api/routing_engine.cpp`](backend/src/api/routing_engine.cpp), [`backend/src/api/http_server.cpp`](backend/src/api/http_server.cpp) |
 | Interactive MapLibre GL JS Frontend | — | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx), [`frontend/src/components/CatchupPanel/CatchupPanel.tsx`](frontend/src/components/CatchupPanel/CatchupPanel.tsx) |
 
@@ -47,6 +48,10 @@ make bench
 ```bash
 cd backend
 ./bin/routing_engine --port 8080 --grid 12 12
+# Or load a real road network (DIMACS, CSV, or OSM Overpass JSON):
+# ./bin/routing_engine --port 8080 --dimacs graph.gr coords.co profiles.td
+# ./bin/routing_engine --port 8080 --csv nodes.csv edges.csv
+# ./bin/routing_engine --port 8080 --osm osm_export.json
 ```
 
 Available REST endpoints:
