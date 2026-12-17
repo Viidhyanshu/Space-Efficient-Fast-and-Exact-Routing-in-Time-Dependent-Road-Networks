@@ -187,7 +187,7 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
 
     // Stage 2 & 3: Lazy bound-guided reconstruction + Corridor Contraction into s-t shortcut
     const auto t_r0 = Clock::now();
-    ProfileCache cache;
+    ProfileCache cache(cch_.num_arcs());
     double reconstruct_ms_acc = 0.0;
 
     std::vector<NodeId> sorted_nodes = corridor.nodes;

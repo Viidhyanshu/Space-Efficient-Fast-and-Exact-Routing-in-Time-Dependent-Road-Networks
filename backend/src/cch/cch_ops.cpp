@@ -241,9 +241,8 @@ std::vector<Breakpoint> cch_reconstruct_interval(const CCHGraph& cch,
         return {};
     }
 
-    auto it = cache.find(arc_id);
-    if (it != cache.end()) {
-        return it->second.slice_interval(t_start, t_end);
+    if (const TravelTimeProfile* cached = cache.find_ptr(arc_id)) {
+        return cached->slice_interval(t_start, t_end);
     }
 
     const CCHArc& arc = cch.arc(arc_id);
@@ -274,41 +273,41 @@ const TravelTimeProfile& cch_reconstruct_profile(const CCHGraph& cch,
                                                  const TimeDependentGraph& graph,
                                                  ArcId arc_id,
                                                  ProfileCache& cache) {
-    auto it = cache.find(arc_id);
-    if (it != cache.end()) {
-        return it->second;
+    if (const TravelTimeProfile* cached = cache.find_ptr(arc_id)) {
+        return *cached;
     }
 
     if (arc_id == INVALID_ARC || arc_id >= cch.num_arcs()) {
-        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+        static const TravelTimeProfile empty_prof;
+        return empty_prof;
     }
 
     const CCHArc& arc = cch.arc(arc_id);
     if (arc.expansions.empty()) {
         if (arc.orig_arc != INVALID_ARC) {
-            return cache.emplace(arc_id, graph.arc(arc.orig_arc).profile).first->second;
+            return cache.insert(arc_id, graph.arc(arc.orig_arc).profile);
         }
-        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+        return cache.insert(arc_id, TravelTimeProfile{});
     }
 
     // Reconstruct directly over [0, DEFAULT_PERIOD) following active expansion intervals.
     std::vector<Breakpoint> pts =
         cch_reconstruct_interval(cch, graph, arc_id, 0.0, DEFAULT_PERIOD, cache);
     if (pts.empty()) {
-        return cache.emplace(arc_id, TravelTimeProfile{}).first->second;
+        return cache.insert(arc_id, TravelTimeProfile{});
     }
     if (pts.size() > 1 && std::abs(pts.back().departure_time - DEFAULT_PERIOD) <= EPS) {
         pts.pop_back();
     }
     (void)&merge_segments_dual_buffer;
     TravelTimeProfile reconstructed(std::move(pts), DEFAULT_PERIOD);
-    return cache.emplace(arc_id, std::move(reconstructed)).first->second;
+    return cache.insert(arc_id, std::move(reconstructed));
 }
 
 TravelTimeProfile cch_reconstruct_profile(const CCHGraph& cch,
                                           const TimeDependentGraph& graph,
                                           ArcId arc_id) {
-    ProfileCache cache;
+    ProfileCache cache(cch.num_arcs());
     return cch_reconstruct_profile(cch, graph, arc_id, cache);
 }
 

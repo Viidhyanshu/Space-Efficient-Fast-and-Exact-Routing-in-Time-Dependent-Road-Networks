@@ -137,7 +137,7 @@ void finalize_arc_expansions(CCHGraph& cch,
         return false;
     };
 
-    ProfileCache cache;
+    ProfileCache cache(cch.num_arcs());
     auto build_candidate_interval = [&](const ArcPair& p, Timestamp s, Timestamp e) -> std::vector<Breakpoint> {
         if (p.second == INVALID_ARC) {
             return graph.arc(p.first).profile.slice_interval(s, e);

@@ -4,7 +4,8 @@
 #include "graph/plf.hpp"
 #include "graph/td_graph.hpp"
 #include "utils/types.hpp"
-#include <unordered_map>
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace catchup {
@@ -16,9 +17,50 @@ struct UnpackResult {
     std::vector<NodeId> path;
 };
 
-// Reusable memoization cache for Algorithm 4 (ReconstructTravelTimeFunction).
-// Caches reconstructed exact profiles for CCH arcs across a corridor/query.
-using ProfileCache = std::unordered_map<ArcId, TravelTimeProfile>;
+// Reusable O(1) flat memoization cache for Algorithm 4 (ReconstructTravelTimeFunction).
+class ProfileCache {
+public:
+    explicit ProfileCache(std::size_t num_arcs = 0) {
+        if (num_arcs > 0) reserve(num_arcs);
+    }
+
+    void reserve(std::size_t num_arcs) {
+        if (profiles_.size() < num_arcs) {
+            profiles_.resize(num_arcs);
+            present_.resize(num_arcs, 0);
+        }
+    }
+
+    bool contains(ArcId id) const {
+        return id < present_.size() && present_[id] != 0;
+    }
+
+    std::size_t count(ArcId id) const { return contains(id) ? 1 : 0; }
+
+    const TravelTimeProfile* find_ptr(ArcId id) const {
+        return contains(id) ? &profiles_[id] : nullptr;
+    }
+
+    const TravelTimeProfile& insert(ArcId id, TravelTimeProfile&& prof) {
+        if (id >= profiles_.size()) {
+            profiles_.resize(static_cast<std::size_t>(id) + 1);
+            present_.resize(static_cast<std::size_t>(id) + 1, 0);
+        }
+        profiles_[id] = std::move(prof);
+        present_[id] = 1;
+        return profiles_[id];
+    }
+
+    const TravelTimeProfile& insert(ArcId id, const TravelTimeProfile& prof) {
+        return insert(id, TravelTimeProfile(prof));
+    }
+
+    void clear() { std::fill(present_.begin(), present_.end(), 0); }
+
+private:
+    std::vector<TravelTimeProfile> profiles_;
+    std::vector<uint8_t> present_;
+};
 
 // Algorithm 2: Eval (Section 3.1 / 3.3).
 // Evaluates the exact travel time of directed CCH arc `arc_id` at departure time `tau`
