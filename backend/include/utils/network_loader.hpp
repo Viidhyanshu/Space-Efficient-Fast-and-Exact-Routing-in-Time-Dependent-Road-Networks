@@ -50,6 +50,23 @@ TimeDependentGraph load_dimacs_from_files(const std::string& gr_path,
                                           double weight_to_seconds = 0.1,
                                           bool synthesize_rush_hour = true);
 
+// Load a graph from CSV streams/files:
+//   nodes.csv: id,lat,lon (optional header line)
+//   edges.csv: from,to,travel_time_sec (or from,to,t0:d0;t1:d1;...; optional header)
+TimeDependentGraph load_csv_from_streams(std::istream& nodes_in,
+                                         std::istream& edges_in,
+                                         bool synthesize_rush_hour = true);
+TimeDependentGraph load_csv_from_files(const std::string& nodes_path,
+                                       const std::string& edges_path,
+                                       bool synthesize_rush_hour = true);
+
+// Load an OSM Overpass JSON export ("elements" with "node"/"way") or simplified
+// {"nodes":[...], "edges":[...]} JSON into a TimeDependentGraph.
+TimeDependentGraph load_osm_json_from_stream(std::istream& in,
+                                             bool synthesize_rush_hour = true);
+TimeDependentGraph load_osm_json_from_file(const std::string& path,
+                                           bool synthesize_rush_hour = true);
+
 // Snap a (lat, lon) coordinate to the nearest node in `graph`.
 NodeId find_nearest_node(const TimeDependentGraph& graph, double lat, double lon);
 

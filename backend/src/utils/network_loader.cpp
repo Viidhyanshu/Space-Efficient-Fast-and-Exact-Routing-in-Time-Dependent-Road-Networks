@@ -6,6 +6,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 namespace catchup {
@@ -325,6 +326,277 @@ TimeDependentGraph load_dimacs_from_files(const std::string& gr_path,
     }
 
     return load_dimacs_from_streams(gr_file, co_ptr, td_ptr, weight_to_seconds, synthesize_rush_hour);
+}
+
+TimeDependentGraph load_csv_from_streams(std::istream& nodes_in,
+                                         std::istream& edges_in,
+                                         bool synthesize_rush_hour) {
+    std::unordered_map<uint64_t, NodeId> id_map;
+    TimeDependentGraph graph;
+    std::string line;
+
+    while (std::getline(nodes_in, line)) {
+        if (line.empty()) continue;
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream iss(line);
+        uint64_t raw_id = 0;
+        double lat = 0.0, lon = 0.0;
+        if (!(iss >> raw_id >> lat >> lon)) continue;  // skip header
+        if (id_map.find(raw_id) == id_map.end()) {
+            NodeId nid = graph.add_node(lat, lon);
+            id_map.emplace(raw_id, nid);
+        }
+    }
+
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> sev_dist(0.25, 0.95);
+    while (std::getline(edges_in, line)) {
+        if (line.empty()) continue;
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream iss(line);
+        uint64_t raw_u = 0, raw_v = 0;
+        std::string third;
+        if (!(iss >> raw_u >> raw_v >> third)) continue;  // skip header
+        auto it_u = id_map.find(raw_u);
+        auto it_v = id_map.find(raw_v);
+        if (it_u == id_map.end() || it_v == id_map.end()) continue;
+        NodeId u = it_u->second;
+        NodeId v = it_v->second;
+        if (u == v) continue;
+
+        if (third.find(':') != std::string::npos) {
+            std::vector<Breakpoint> bps;
+            std::stringstream pss(third);
+            std::string pair_tok;
+            while (std::getline(pss, pair_tok, ';')) {
+                auto colon = pair_tok.find(':');
+                if (colon == std::string::npos) continue;
+                Timestamp t = std::stod(pair_tok.substr(0, colon));
+                Duration d = std::stod(pair_tok.substr(colon + 1));
+                bps.push_back(Breakpoint{t, d});
+            }
+            if (!bps.empty()) {
+                graph.add_arc(u, v, TravelTimeProfile(std::move(bps)).enforce_fifo(), true);
+            }
+        } else {
+            Duration ff = std::max(1.0, std::stod(third));
+            TravelTimeProfile prof = synthesize_rush_hour
+                ? generate_rush_hour_profile(ff, sev_dist(rng), sev_dist(rng), 24)
+                : TravelTimeProfile::constant(ff);
+            graph.add_arc(u, v, std::move(prof), true);
+        }
+    }
+    return graph;
+}
+
+TimeDependentGraph load_csv_from_files(const std::string& nodes_path,
+                                       const std::string& edges_path,
+                                       bool synthesize_rush_hour) {
+    std::ifstream nf(nodes_path);
+    if (!nf.is_open()) {
+        throw std::runtime_error("Cannot open CSV nodes file: " + nodes_path);
+    }
+    std::ifstream ef(edges_path);
+    if (!ef.is_open()) {
+        throw std::runtime_error("Cannot open CSV edges file: " + edges_path);
+    }
+    return load_csv_from_streams(nf, ef, synthesize_rush_hour);
+}
+
+namespace {
+
+double osm_highway_speed_mps(const std::string& hw) {
+    if (hw == "motorway" || hw == "motorway_link") return 22.0;
+    if (hw == "trunk" || hw == "trunk_link") return 18.0;
+    if (hw == "primary" || hw == "primary_link") return 15.0;
+    if (hw == "secondary" || hw == "secondary_link") return 12.5;
+    if (hw == "tertiary" || hw == "tertiary_link") return 10.0;
+    return 8.0;
+}
+
+bool extract_json_string(const std::string& obj, const std::string& key, std::string& out) {
+    std::string pat = "\"" + key + "\"";
+    auto pos = obj.find(pat);
+    if (pos == std::string::npos) return false;
+    pos = obj.find(':', pos + pat.size());
+    if (pos == std::string::npos) return false;
+    pos = obj.find('"', pos + 1);
+    if (pos == std::string::npos) return false;
+    auto end = obj.find('"', pos + 1);
+    if (end == std::string::npos) return false;
+    out = obj.substr(pos + 1, end - pos - 1);
+    return true;
+}
+
+bool extract_json_number(const std::string& obj, const std::string& key, double& out) {
+    std::string pat = "\"" + key + "\"";
+    auto pos = obj.find(pat);
+    if (pos == std::string::npos) return false;
+    pos = obj.find(':', pos + pat.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < obj.size() && (obj[pos] == ' ' || obj[pos] == '\t' || obj[pos] == '\n' || obj[pos] == '\r')) {
+        ++pos;
+    }
+    if (pos >= obj.size()) return false;
+    try {
+        std::size_t idx = 0;
+        out = std::stod(obj.substr(pos), &idx);
+        return idx > 0;
+    } catch (...) {
+        return false;
+    }
+}
+
+} // namespace
+
+TimeDependentGraph load_osm_json_from_stream(std::istream& in, bool synthesize_rush_hour) {
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TimeDependentGraph graph;
+    std::unordered_map<uint64_t, NodeId> id_map;
+
+    struct RawWay {
+        std::vector<uint64_t> nodes;
+        std::string highway;
+        bool oneway = false;
+    };
+    std::vector<RawWay> ways;
+
+    struct RawEdge {
+        uint64_t from;
+        uint64_t to;
+        double travel_time = 0.0;
+    };
+    std::vector<RawEdge> simple_edges;
+
+    // Scan top-level objects inside arrays ("elements" or "nodes"/"edges")
+    for (std::size_t i = 0; i < content.size(); ++i) {
+        if (content[i] != '{') continue;
+        int depth = 0;
+        std::size_t start = i;
+        bool in_str = false;
+        while (i < content.size()) {
+            char c = content[i];
+            if (c == '"' && (i == 0 || content[i - 1] != '\\')) {
+                in_str = !in_str;
+            } else if (!in_str) {
+                if (c == '{') ++depth;
+                else if (c == '}') {
+                    --depth;
+                    if (depth == 0) break;
+                }
+            }
+            ++i;
+        }
+        if (depth != 0) break;
+        std::string obj = content.substr(start, i - start + 1);
+        if (obj.find("\"elements\"") != std::string::npos ||
+            obj.find("\"edges\"") != std::string::npos) {
+            i = start;
+            continue;
+        }
+
+        std::string type;
+        if (extract_json_string(obj, "type", type)) {
+            if (type == "node") {
+                double id_d = 0.0, lat = 0.0, lon = 0.0;
+                if (extract_json_number(obj, "id", id_d) &&
+                    extract_json_number(obj, "lat", lat) &&
+                    extract_json_number(obj, "lon", lon)) {
+                    uint64_t raw_id = static_cast<uint64_t>(id_d);
+                    if (id_map.find(raw_id) == id_map.end()) {
+                        id_map.emplace(raw_id, graph.add_node(lat, lon));
+                    }
+                }
+            } else if (type == "way") {
+                RawWay w;
+                extract_json_string(obj, "highway", w.highway);
+                std::string oneway_str;
+                if (extract_json_string(obj, "oneway", oneway_str) && oneway_str == "yes") {
+                    w.oneway = true;
+                }
+                auto npos = obj.find("\"nodes\"");
+                if (npos != std::string::npos) {
+                    auto lb = obj.find('[', npos);
+                    auto rb = obj.find(']', lb);
+                    if (lb != std::string::npos && rb != std::string::npos) {
+                        std::string arr = obj.substr(lb + 1, rb - lb - 1);
+                        std::replace(arr.begin(), arr.end(), ',', ' ');
+                        std::istringstream iss(arr);
+                        uint64_t nid = 0;
+                        while (iss >> nid) w.nodes.push_back(nid);
+                    }
+                }
+                if (w.nodes.size() >= 2) ways.push_back(std::move(w));
+            }
+        } else {
+            double id_d = 0.0, lat = 0.0, lon = 0.0;
+            double from_d = 0.0, to_d = 0.0;
+            if (extract_json_number(obj, "lat", lat) &&
+                extract_json_number(obj, "lon", lon) &&
+                extract_json_number(obj, "id", id_d)) {
+                uint64_t raw_id = static_cast<uint64_t>(id_d);
+                if (id_map.find(raw_id) == id_map.end()) {
+                    id_map.emplace(raw_id, graph.add_node(lat, lon));
+                }
+            } else if (extract_json_number(obj, "from", from_d) &&
+                       extract_json_number(obj, "to", to_d)) {
+                double tt = 0.0;
+                extract_json_number(obj, "travel_time", tt);
+                simple_edges.push_back(RawEdge{static_cast<uint64_t>(from_d), static_cast<uint64_t>(to_d), tt});
+            }
+        }
+    }
+
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> sev_dist(0.25, 0.95);
+    auto add_segment = [&](NodeId u, NodeId v, Duration ff) {
+        if (u == v) return;
+        TravelTimeProfile prof = synthesize_rush_hour
+            ? generate_rush_hour_profile(ff, sev_dist(rng), sev_dist(rng), 24)
+            : TravelTimeProfile::constant(ff);
+        graph.add_arc(u, v, std::move(prof), true);
+    };
+
+    for (const auto& w : ways) {
+        const double speed = osm_highway_speed_mps(w.highway);
+        for (std::size_t idx = 0; idx + 1 < w.nodes.size(); ++idx) {
+            auto iu = id_map.find(w.nodes[idx]);
+            auto iv = id_map.find(w.nodes[idx + 1]);
+            if (iu == id_map.end() || iv == id_map.end()) continue;
+            const auto& lu = graph.node_location(iu->second);
+            const auto& lv = graph.node_location(iv->second);
+            const double dist_m = std::max(5.0, haversine_meters(lu.lat, lu.lon, lv.lat, lv.lon));
+            const Duration ff = std::max(1.0, dist_m / speed);
+            add_segment(iu->second, iv->second, ff);
+            if (!w.oneway) {
+                add_segment(iv->second, iu->second, ff);
+            }
+        }
+    }
+
+    for (const auto& se : simple_edges) {
+        auto iu = id_map.find(se.from);
+        auto iv = id_map.find(se.to);
+        if (iu == id_map.end() || iv == id_map.end()) continue;
+        Duration ff = se.travel_time;
+        if (ff <= 0.0) {
+            const auto& lu = graph.node_location(iu->second);
+            const auto& lv = graph.node_location(iv->second);
+            ff = std::max(1.0, haversine_meters(lu.lat, lu.lon, lv.lat, lv.lon) / 10.0);
+        }
+        add_segment(iu->second, iv->second, ff);
+    }
+
+    return graph;
+}
+
+TimeDependentGraph load_osm_json_from_file(const std::string& path, bool synthesize_rush_hour) {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        throw std::runtime_error("Cannot open OSM JSON file: " + path);
+    }
+    return load_osm_json_from_stream(file, synthesize_rush_hour);
 }
 
 NodeId find_nearest_node(const TimeDependentGraph& graph, double lat, double lon) {
