@@ -336,127 +336,111 @@ ProfileQueryResult CCHProfile::query(NodeId source, NodeId target) const {
         return id;
     };
 
-    // Track tightest upper bound per node during forward/backward contraction
-    std::unordered_map<NodeId, Duration> fwd_best_max;
-    std::unordered_map<NodeId, Duration> bwd_best_max;
-
-    // Forward upward contraction from source: s -> u
-    std::unordered_map<NodeId, uint32_t> fwd_sc;
-    for (NodeId u : sorted_nodes) {
-        if (u == source) {
-            auto oit = up_out_map.find(u);
-            if (oit == up_out_map.end()) continue;
-            for (ArcId a : oit->second) {
-                const NodeId v = cch_.arc(a).to;
-                const Duration cand_min = cch_.arc(a).min_tt;
-                auto bmit = fwd_best_max.find(v);
-                if (bmit != fwd_best_max.end() && cand_min > bmit->second + EPS) continue;
-
-                uint32_t cand_id = get_cch_shortcut(a);
-                auto vit = fwd_sc.find(v);
-                if (vit == fwd_sc.end()) {
-                    fwd_sc.emplace(v, cand_id);
-                    fwd_best_max[v] = shortcuts[cand_id].max_tt;
-                } else {
-                    vit->second = merge_shortcuts(vit->second, cand_id);
-                    fwd_best_max[v] = std::min(fwd_best_max[v], shortcuts[vit->second].max_tt);
-                }
-            }
-            continue;
-        }
-        auto fit = fwd_sc.find(u);
-        if (fit == fwd_sc.end()) continue;
-        const uint32_t fu_id = fit->second;
-        auto oit = up_out_map.find(u);
-        if (oit == up_out_map.end()) continue;
-        for (ArcId a : oit->second) {
-            const NodeId v = cch_.arc(a).to;
-            const Duration cand_min = shortcuts[fu_id].min_tt + cch_.arc(a).min_tt;
-            auto bmit = fwd_best_max.find(v);
-            if (bmit != fwd_best_max.end() && cand_min > bmit->second + EPS) continue;
-
-            uint32_t cand_id = link_shortcuts(fu_id, get_cch_shortcut(a));
-            auto vit = fwd_sc.find(v);
-            if (vit == fwd_sc.end()) {
-                fwd_sc.emplace(v, cand_id);
-                fwd_best_max[v] = shortcuts[cand_id].max_tt;
-            } else {
-                vit->second = merge_shortcuts(vit->second, cand_id);
-                fwd_best_max[v] = std::min(fwd_best_max[v], shortcuts[vit->second].max_tt);
-            }
-        }
-    }
-
-    // Backward downward contraction from target: u -> t
-    std::unordered_map<NodeId, uint32_t> bwd_sc;
-    for (NodeId v : sorted_nodes) {
-        if (v == target) {
-            auto iit = down_in_map.find(v);
-            if (iit == down_in_map.end()) continue;
-            for (ArcId a : iit->second) {
-                const NodeId p = cch_.arc(a).from;
-                const Duration cand_min = cch_.arc(a).min_tt;
-                auto bmit = bwd_best_max.find(p);
-                if (bmit != bwd_best_max.end() && cand_min > bmit->second + EPS) continue;
-
-                uint32_t cand_id = get_cch_shortcut(a);
-                auto pit = bwd_sc.find(p);
-                if (pit == bwd_sc.end()) {
-                    bwd_sc.emplace(p, cand_id);
-                    bwd_best_max[p] = shortcuts[cand_id].max_tt;
-                } else {
-                    pit->second = merge_shortcuts(pit->second, cand_id);
-                    bwd_best_max[p] = std::min(bwd_best_max[p], shortcuts[pit->second].max_tt);
-                }
-            }
-            continue;
-        }
-        auto bit = bwd_sc.find(v);
-        if (bit == bwd_sc.end()) continue;
-        const uint32_t bv_id = bit->second;
-        auto iit = down_in_map.find(v);
-        if (iit == down_in_map.end()) continue;
-        for (ArcId a : iit->second) {
-            const NodeId p = cch_.arc(a).from;
-            const Duration cand_min = cch_.arc(a).min_tt + shortcuts[bv_id].min_tt;
-            auto bmit = bwd_best_max.find(p);
-            if (bmit != bwd_best_max.end() && cand_min > bmit->second + EPS) continue;
-
-            uint32_t cand_id = link_shortcuts(get_cch_shortcut(a), bv_id);
-            auto pit = bwd_sc.find(p);
-            if (pit == bwd_sc.end()) {
-                bwd_sc.emplace(p, cand_id);
-                bwd_best_max[p] = shortcuts[cand_id].max_tt;
-            } else {
-                pit->second = merge_shortcuts(pit->second, cand_id);
-                bwd_best_max[p] = std::min(bwd_best_max[p], shortcuts[pit->second].max_tt);
-            }
-        }
-    }
-
-    // Combine at meeting nodes into single s-t shortcut
+    // True rank-order corridor contraction into virtual s-t shortcut
+    std::unordered_map<NodeId, uint32_t> from_s;
+    std::unordered_map<NodeId, Duration> from_s_max;
+    std::unordered_map<NodeId, uint32_t> to_t;
+    std::unordered_map<NodeId, Duration> to_t_max;
     uint32_t st_shortcut_id = INVALID_ARC;
-    for (NodeId m : corridor.meeting_nodes) {
-        if (m == source && m == target) continue;
-        uint32_t cand_id = INVALID_ARC;
-        if (m == source) {
-            auto bit = bwd_sc.find(m);
-            if (bit != bwd_sc.end()) cand_id = bit->second;
-        } else if (m == target) {
-            auto fit = fwd_sc.find(m);
-            if (fit != fwd_sc.end()) cand_id = fit->second;
+    Duration st_best_max = corridor.best_upper;
+
+    auto relax_into_map = [&](std::unordered_map<NodeId, uint32_t>& mp,
+                              std::unordered_map<NodeId, Duration>& max_mp,
+                              NodeId key,
+                              uint32_t cand_id) {
+        auto mit = max_mp.find(key);
+        if (mit != max_mp.end() && shortcuts[cand_id].min_tt > mit->second + EPS) return;
+        auto it = mp.find(key);
+        if (it == mp.end()) {
+            mp.emplace(key, cand_id);
+            max_mp[key] = shortcuts[cand_id].max_tt;
         } else {
-            auto fit = fwd_sc.find(m);
-            auto bit = bwd_sc.find(m);
-            if (fit != fwd_sc.end() && bit != bwd_sc.end()) {
-                cand_id = link_shortcuts(fit->second, bit->second);
-            }
+            it->second = merge_shortcuts(it->second, cand_id);
+            max_mp[key] = std::min(max_mp[key], shortcuts[it->second].max_tt);
         }
-        if (cand_id == INVALID_ARC) continue;
+    };
+
+    auto relax_into_st = [&](uint32_t cand_id) {
+        if (shortcuts[cand_id].min_tt > st_best_max + EPS) return;
         if (st_shortcut_id == INVALID_ARC) {
             st_shortcut_id = cand_id;
+            st_best_max = std::min(st_best_max, shortcuts[cand_id].max_tt);
         } else {
             st_shortcut_id = merge_shortcuts(st_shortcut_id, cand_id);
+            st_best_max = std::min(st_best_max, shortcuts[st_shortcut_id].max_tt);
+        }
+    };
+
+    // Seed direct corridor edges incident to source and target
+    if (auto oit = up_out_map.find(source); oit != up_out_map.end()) {
+        for (ArcId a : oit->second) {
+            const NodeId v = cch_.arc(a).to;
+            uint32_t cid = get_cch_shortcut(a);
+            if (v == target) relax_into_st(cid);
+            else relax_into_map(from_s, from_s_max, v, cid);
+        }
+    }
+    if (auto iit = down_in_map.find(target); iit != down_in_map.end()) {
+        for (ArcId a : iit->second) {
+            const NodeId p = cch_.arc(a).from;
+            uint32_t cid = get_cch_shortcut(a);
+            if (p == source) relax_into_st(cid);
+            else relax_into_map(to_t, to_t_max, p, cid);
+        }
+    }
+
+    // Contract intermediate corridor nodes in ascending rank order
+    for (NodeId u : sorted_nodes) {
+        if (u == source || u == target) continue;
+        auto fs_it = from_s.find(u);
+        auto tt_it = to_t.find(u);
+
+        // Relax triangle {s, u, t} -> s-t shortcut
+        if (fs_it != from_s.end() && tt_it != to_t.end()) {
+            const Duration tri_min = shortcuts[fs_it->second].min_tt + shortcuts[tt_it->second].min_tt;
+            if (tri_min <= st_best_max + EPS) {
+                relax_into_st(link_shortcuts(fs_it->second, tt_it->second));
+            }
+        }
+
+        // Relax triangles {s, u, v} -> (s, v) for upward corridor arcs u -> v
+        if (fs_it != from_s.end()) {
+            if (auto oit = up_out_map.find(u); oit != up_out_map.end()) {
+                for (ArcId a : oit->second) {
+                    const NodeId v = cch_.arc(a).to;
+                    const Duration tri_min = shortcuts[fs_it->second].min_tt + cch_.arc(a).min_tt;
+                    if (v == target) {
+                        if (tri_min <= st_best_max + EPS) {
+                            relax_into_st(link_shortcuts(fs_it->second, get_cch_shortcut(a)));
+                        }
+                    } else {
+                        auto mit = from_s_max.find(v);
+                        if (mit != from_s_max.end() && tri_min > mit->second + EPS) continue;
+                        relax_into_map(from_s, from_s_max, v,
+                                       link_shortcuts(fs_it->second, get_cch_shortcut(a)));
+                    }
+                }
+            }
+        }
+
+        // Relax triangles {p, u, t} -> (p, t) for downward corridor arcs p -> u
+        if (tt_it != to_t.end()) {
+            if (auto iit = down_in_map.find(u); iit != down_in_map.end()) {
+                for (ArcId a : iit->second) {
+                    const NodeId p = cch_.arc(a).from;
+                    const Duration tri_min = cch_.arc(a).min_tt + shortcuts[tt_it->second].min_tt;
+                    if (p == source) {
+                        if (tri_min <= st_best_max + EPS) {
+                            relax_into_st(link_shortcuts(get_cch_shortcut(a), tt_it->second));
+                        }
+                    } else {
+                        auto mit = to_t_max.find(p);
+                        if (mit != to_t_max.end() && tri_min > mit->second + EPS) continue;
+                        relax_into_map(to_t, to_t_max, p,
+                                       link_shortcuts(get_cch_shortcut(a), tt_it->second));
+                    }
+                }
+            }
         }
     }
     const auto t_k1 = Clock::now();
