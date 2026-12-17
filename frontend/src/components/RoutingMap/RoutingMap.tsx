@@ -135,6 +135,15 @@ function ensureFiordPoiLayers(map: MapLibreMap) {
   }
 }
 
+function installMissingImageResolver(map: MapLibreMap) {
+  // Supply a 1x1 transparent fallback for POI icons absent from the style sprite
+  // (e.g. swimming_pool, gate, office, bollard, atm, lift_gate, etc.).
+  map.setMissingStyleImageResolver((id) => {
+    if (!id || map.hasImage(id)) return;
+    map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });
+  });
+}
+
 function applyLabelZoomRanges(map: MapLibreMap) {
   ensureFiordPoiLayers(map);
   for (const poiLayer of ["poi_r1", "poi_r7", "poi_r20"]) {
@@ -508,13 +517,7 @@ export default function RoutingMap({
     });
     styleThemeRef.current = theme;
 
-    // Supply a 1x1 transparent fallback for POI icons absent from the style sprite
-    // (e.g. swimming_pool, gate, office, bollard, atm, lift_gate, etc.).
-    map.setMissingStyleImageResolver((id) => {
-      if (!map.hasImage(id)) {
-        map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });
-      }
-    });
+    installMissingImageResolver(map);
 
     map.addControl(new ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-right");
     map.on("rotate", () => {
@@ -557,6 +560,12 @@ export default function RoutingMap({
     // Initialize MapLibre once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (mapRef.current) {
+      installMissingImageResolver(mapRef.current);
+    }
+  });
 
   useEffect(() => {
     const map = mapRef.current;
