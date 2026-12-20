@@ -496,6 +496,14 @@ flowchart LR
 
 Features: pick origin and destination on the map, scrub the 24-hour departure slider and watch the route and ETA change, inspect the daily travel-time profile and the list of path switches, compare `CCH-EA` against the TD-Dijkstra baseline, and inject a 3× congestion incident to trigger re-customization.
 
+### Screenshots
+
+The screenshots demonstrate the CATCHUp TD-CCH routing algorithm for Bengaluru–Chennai (328.5 km). By changing departure times, the system calculates different travel durations based on time-dependent traffic conditions. It also supports light/dark themes, displays turn-by-turn directions, and identifies the optimal departure time (21:27) with the minimum estimated travel time.
+
+| Dark theme — 04:30 departure (6 hr 8 min) | Light theme — 14:15 departure (6 hr 31 min) | Light theme — 21:25 departure (4 hr 4 min, near optimal) |
+| --- | --- | --- |
+| ![Dark theme routing at 04:30 departure](docs/img/ui_dark_0430.jpg) | ![Light theme routing at 14:15 departure](docs/img/ui_light_1415.jpg) | ![Light theme routing at 21:25 departure](docs/img/ui_light_2125.jpg) |
+
 ---
 
 ## 11. Verification and results
@@ -590,7 +598,7 @@ Other limitations:
 ```text
 .
 ├── README.md
-├── docs/img/                       charts used in this README
+├── docs/img/                       charts and screenshots used in this README
 ├── backend/
 │   ├── Makefile
 │   ├── include/                    public headers
