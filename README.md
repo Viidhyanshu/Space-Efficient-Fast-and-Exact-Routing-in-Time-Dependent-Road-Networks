@@ -496,9 +496,14 @@ flowchart LR
 
 Features: pick origin and destination on the map, scrub the 24-hour departure slider and watch the route and ETA change, inspect the daily travel-time profile and the list of path switches, compare `CCH-EA` against the TD-Dijkstra baseline, and inject a 3× congestion incident to trigger re-customization.
 
+> **How the web demo builds its graphs:**
+> - **City-scale trips (≤ ~50 km):** `/api/osm-graph` fetches the local road network from OpenStreetMap via the Overpass API and loads it into the C++ backend.
+> - **Intercity trips (> ~50 km):** Rather than downloading an entire regional road network, `/api/osm-graph` queries the public [OSRM](https://project-osrm.org/) API for candidate routes, builds a small corridor graph from those route geometries, and runs CATCHUp on that corridor. (OSRM finds the candidate roads; CATCHUp evaluates the time-dependent profiles and path switches over them.)
+> - **Simulated traffic:** For both city and intercity web demos, travel-time functions are **synthetic** 5-breakpoint rush-hour curves (`00:00`, `08:30`, `12:00`, `18:00`, `22:00`) generated in code — not live or historical traffic data.
+
 ### Screenshots
 
-The screenshots demonstrate the CATCHUp TD-CCH routing algorithm for Bengaluru–Chennai (328.5 km). By changing departure times, the system calculates different travel durations based on time-dependent traffic conditions. It also supports light/dark themes, displays turn-by-turn directions, and identifies the optimal departure time (21:27) with the minimum estimated travel time.
+These screenshots demonstrate the CATCHUp TD-CCH frontend on a Bengaluru–Chennai (328.5 km) **OSRM-extracted corridor graph with simulated rush-hour traffic profiles**. Scrubbing the departure time updates travel durations and route selection based on the synthetic time-dependent curves. The UI also supports light/dark themes, displays turn-by-turn directions, and identifies the optimal departure time (21:27) with the minimum estimated travel time.
 
 | Dark theme — 04:30 departure (6 hr 8 min) | Light theme — 14:15 departure (6 hr 31 min) | Light theme — 21:25 departure (4 hr 4 min, near optimal) |
 | --- | --- | --- |
@@ -588,6 +593,8 @@ Being explicit about where this implementation departs from the paper:
 Other limitations:
 
 - Not yet benchmarked at continental scale; the speed-up claims of the paper are **not** reproduced here.
+- **Intercity web demo uses OSRM corridor extraction:** For trips spanning `> 0.45°` (~50 km), the frontend's `/api/osm-graph` route fetches candidate routes from the public OSRM API and loads only those corridor roads into CATCHUp, so it does not search a full national road network.
+- **Single-graph server state & open write endpoints:** The C++ HTTP server currently holds one active graph in memory (so concurrent users searching different cities overwrite each other's map), and `POST /api/graph/load` and `POST /api/traffic/update` are unauthenticated with no upload size cap — intended for local single-user demos only until isolated/secured.
 - Periodic 24-hour profiles only (no per-weekday switching at runtime).
 - One travel-time profile per arc; turn costs and turn restrictions are not modelled.
 
