@@ -1,0 +1,35 @@
+import { NextRequest, NextResponse } from "next/server";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+const ADMIN_API_KEY = process.env.ADMIN_API_KEY ?? "";
+
+export async function POST(req: NextRequest) {
+  if (!ADMIN_API_KEY) {
+    return NextResponse.json(
+      { error: "ADMIN_API_KEY not configured on server" },
+      { status: 500 }
+    );
+  }
+
+  let body: string;
+  try {
+    body = await req.text();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+
+  const res = await fetch(`${API_BASE}/api/traffic/update`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": ADMIN_API_KEY,
+    },
+    body,
+  });
+
+  const text = await res.text();
+  return new NextResponse(text, {
+    status: res.status,
+    headers: { "Content-Type": "application/json" },
+  });
+}

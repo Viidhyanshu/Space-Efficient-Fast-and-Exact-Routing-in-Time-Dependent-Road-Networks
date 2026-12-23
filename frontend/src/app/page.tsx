@@ -18,7 +18,6 @@ import {
   fetchProfile,
   fetchRoute,
   fetchStats,
-  loadOsmGraph,
   updateTraffic,
   type EngineStats,
   type IntervalResponse,
@@ -166,56 +165,45 @@ export default function Home() {
     };
   }, [origin, destination]);
 
-  // Load real OSM road network for the selected OD pair, then compute 24h Profile & Interval
+  // Query the fixed backend graph directly for 24h Profile & Interval
   useEffect(() => {
     if (!origin || !destination || !backendConnected) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
     });
+    setGraphReadySeq((seq) => seq + 1);
 
-    loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon, true)
-      .then((osmRes) => {
+    Promise.all([
+      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
+      fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
+    ])
+      .then(([prof, iv]) => {
         if (cancelled) return;
-        if (osmRes.stats) setEngineStats(osmRes.stats);
-        setGraphReadySeq((seq) => seq + 1);
-
-        // Fetch profile, interval, and graph in parallel without blocking fetchRoute
-        Promise.all([
-          fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
-          fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
-        ])
-          .then(([prof, iv]) => {
-            if (cancelled) return;
-            setProfileResult(prof);
-            setIntervalResult(iv);
-          })
-          .catch(() => {
-            if (!cancelled) {
-              setProfileResult(null);
-              setIntervalResult(null);
-            }
-          });
-
-        fetchGraph()
-          .then((g) => {
-            if (cancelled) return;
-            setGraphNodes(g.nodes);
-            setGraphArcs(g.arcs);
-          })
-          .catch(() => {});
+        setProfileResult(prof);
+        setIntervalResult(iv);
       })
       .catch(() => {
         if (!cancelled) {
           setProfileResult(null);
           setIntervalResult(null);
-          setRoutingLoading(false);
         }
       });
+
+    if (graphNodes.length === 0) {
+      fetchGraph()
+        .then((g) => {
+          if (cancelled) return;
+          setGraphNodes(g.nodes);
+          setGraphArcs(g.arcs);
+        })
+        .catch(() => {});
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, backendConnected]);
+  }, [origin, destination, backendConnected, graphNodes.length]);
 
   // Query CCH-EA route whenever graph is ready, departureSec changes, or traffic updates
   useEffect(() => {

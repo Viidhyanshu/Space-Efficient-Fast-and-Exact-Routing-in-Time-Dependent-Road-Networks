@@ -14,6 +14,12 @@ export interface EngineStats {
   customization_time_ms: number;
   beta: number;
   epsilon: number;
+  bounds?: {
+    min_lat: number;
+    max_lat: number;
+    min_lon: number;
+    max_lon: number;
+  };
 }
 
 export interface RouteResponse {
@@ -178,7 +184,7 @@ export async function updateTraffic(
   arcId: number,
   multiplier: number
 ): Promise<EngineStats> {
-  const res = await fetch(`${API_BASE}/api/traffic/update`, {
+  const res = await fetch(`/api/traffic/update`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ arc: arcId, multiplier }),
