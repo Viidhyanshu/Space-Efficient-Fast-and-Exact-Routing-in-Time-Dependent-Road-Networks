@@ -1,0 +1,512 @@
+{
+  "agartala": {
+    "arcs": 1382,
+    "bounds": {
+      "max_lat": 23.877423,
+      "max_lon": 91.373929,
+      "min_lat": 23.725972,
+      "min_lon": 91.241702
+    },
+    "center": {
+      "lat": 23.8315,
+      "lon": 91.2868
+    },
+    "file": "agartala.graph",
+    "name": "Agartala",
+    "nodes": 675,
+    "size_bytes": 104996
+  },
+  "aizawl": {
+    "arcs": 805,
+    "bounds": {
+      "max_lat": 23.845186,
+      "max_lon": 92.796322,
+      "min_lat": 23.615917,
+      "min_lon": 92.65994
+    },
+    "center": {
+      "lat": 23.7271,
+      "lon": 92.7176
+    },
+    "file": "aizawl.graph",
+    "name": "Aizawl",
+    "nodes": 403,
+    "size_bytes": 61934
+  },
+  "amaravati": {
+    "arcs": 870,
+    "bounds": {
+      "max_lat": 16.553404,
+      "max_lon": 80.596194,
+      "min_lat": 16.463542,
+      "min_lon": 80.436326
+    },
+    "center": {
+      "lat": 16.5131,
+      "lon": 80.5165
+    },
+    "file": "amaravati.graph",
+    "name": "Amaravati",
+    "nodes": 480,
+    "size_bytes": 67668
+  },
+  "bengaluru": {
+    "arcs": 5974,
+    "bounds": {
+      "max_lat": 13.014489,
+      "max_lon": 77.64201,
+      "min_lat": 12.930055,
+      "min_lon": 77.540537
+    },
+    "center": {
+      "lat": 12.9716,
+      "lon": 77.5946
+    },
+    "file": "bengaluru.graph",
+    "name": "Bengaluru",
+    "nodes": 3741,
+    "size_bytes": 478219
+  },
+  "bhopal": {
+    "arcs": 2778,
+    "bounds": {
+      "max_lat": 23.303398,
+      "max_lon": 77.487304,
+      "min_lat": 23.215623,
+      "min_lon": 77.309598
+    },
+    "center": {
+      "lat": 23.2599,
+      "lon": 77.4126
+    },
+    "file": "bhopal.graph",
+    "name": "Bhopal",
+    "nodes": 1685,
+    "size_bytes": 219457
+  },
+  "bhubaneswar": {
+    "arcs": 2060,
+    "bounds": {
+      "max_lat": 20.356027,
+      "max_lon": 85.871949,
+      "min_lat": 20.250146,
+      "min_lon": 85.759045
+    },
+    "center": {
+      "lat": 20.2961,
+      "lon": 85.8245
+    },
+    "file": "bhubaneswar.graph",
+    "name": "Bhubaneswar",
+    "nodes": 1393,
+    "size_bytes": 166348
+  },
+  "chandigarh": {
+    "arcs": 3781,
+    "bounds": {
+      "max_lat": 30.775268,
+      "max_lon": 76.830027,
+      "min_lat": 30.687562,
+      "min_lon": 76.724073
+    },
+    "center": {
+      "lat": 30.7333,
+      "lon": 76.7794
+    },
+    "file": "chandigarh.graph",
+    "name": "Chandigarh",
+    "nodes": 2287,
+    "size_bytes": 297832
+  },
+  "chennai": {
+    "arcs": 3323,
+    "bounds": {
+      "max_lat": 13.125374,
+      "max_lon": 80.295419,
+      "min_lat": 13.040421,
+      "min_lon": 80.213935
+    },
+    "center": {
+      "lat": 13.0827,
+      "lon": 80.2707
+    },
+    "file": "chennai.graph",
+    "name": "Chennai",
+    "nodes": 2142,
+    "size_bytes": 266145
+  },
+  "dehradun": {
+    "arcs": 1611,
+    "bounds": {
+      "max_lat": 30.379214,
+      "max_lon": 78.100281,
+      "min_lat": 30.267,
+      "min_lon": 77.945492
+    },
+    "center": {
+      "lat": 30.3165,
+      "lon": 78.0322
+    },
+    "file": "dehradun.graph",
+    "name": "Dehradun",
+    "nodes": 911,
+    "size_bytes": 124925
+  },
+  "delhi": {
+    "arcs": 4373,
+    "bounds": {
+      "max_lat": 28.662381,
+      "max_lon": 77.264558,
+      "min_lat": 28.569368,
+      "min_lon": 77.146601
+    },
+    "center": {
+      "lat": 28.6139,
+      "lon": 77.209
+    },
+    "file": "delhi.graph",
+    "name": "New Delhi",
+    "nodes": 2934,
+    "size_bytes": 353100
+  },
+  "dispur": {
+    "arcs": 1541,
+    "bounds": {
+      "max_lat": 26.183466,
+      "max_lon": 91.845383,
+      "min_lat": 26.091754,
+      "min_lon": 91.736382
+    },
+    "center": {
+      "lat": 26.1433,
+      "lon": 91.7898
+    },
+    "file": "dispur.graph",
+    "name": "Dispur",
+    "nodes": 1002,
+    "size_bytes": 122600
+  },
+  "gandhinagar": {
+    "arcs": 2139,
+    "bounds": {
+      "max_lat": 23.26689,
+      "max_lon": 72.709292,
+      "min_lat": 23.13784,
+      "min_lon": 72.575742
+    },
+    "center": {
+      "lat": 23.2156,
+      "lon": 72.6369
+    },
+    "file": "gandhinagar.graph",
+    "name": "Gandhinagar",
+    "nodes": 1370,
+    "size_bytes": 170170
+  },
+  "gangtok": {
+    "arcs": 923,
+    "bounds": {
+      "max_lat": 27.382336,
+      "max_lon": 88.670957,
+      "min_lat": 27.293426,
+      "min_lon": 88.485998
+    },
+    "center": {
+      "lat": 27.3389,
+      "lon": 88.6065
+    },
+    "file": "gangtok.graph",
+    "name": "Gangtok",
+    "nodes": 459,
+    "size_bytes": 70927
+  },
+  "hyderabad": {
+    "arcs": 4475,
+    "bounds": {
+      "max_lat": 17.429066,
+      "max_lon": 78.543114,
+      "min_lat": 17.322952,
+      "min_lon": 78.421905
+    },
+    "center": {
+      "lat": 17.385,
+      "lon": 78.4867
+    },
+    "file": "hyderabad.graph",
+    "name": "Hyderabad",
+    "nodes": 2675,
+    "size_bytes": 355245
+  },
+  "imphal": {
+    "arcs": 1121,
+    "bounds": {
+      "max_lat": 24.882177,
+      "max_lon": 94.010092,
+      "min_lat": 24.751928,
+      "min_lon": 93.860098
+    },
+    "center": {
+      "lat": 24.817,
+      "lon": 93.9368
+    },
+    "file": "imphal.graph",
+    "name": "Imphal",
+    "nodes": 645,
+    "size_bytes": 87408
+  },
+  "itanagar": {
+    "arcs": 358,
+    "bounds": {
+      "max_lat": 27.108177,
+      "max_lon": 93.664752,
+      "min_lat": 27.024253,
+      "min_lon": 93.516964
+    },
+    "center": {
+      "lat": 27.0844,
+      "lon": 93.6053
+    },
+    "file": "itanagar.graph",
+    "name": "Itanagar",
+    "nodes": 207,
+    "size_bytes": 27757
+  },
+  "jaipur": {
+    "arcs": 3461,
+    "bounds": {
+      "max_lat": 26.965442,
+      "max_lon": 75.836641,
+      "min_lat": 26.846011,
+      "min_lon": 75.729488
+    },
+    "center": {
+      "lat": 26.9124,
+      "lon": 75.7873
+    },
+    "file": "jaipur.graph",
+    "name": "Jaipur",
+    "nodes": 2207,
+    "size_bytes": 277703
+  },
+  "kohima": {
+    "arcs": 1457,
+    "bounds": {
+      "max_lat": 25.78495,
+      "max_lon": 94.186772,
+      "min_lat": 25.628581,
+      "min_lon": 94.027588
+    },
+    "center": {
+      "lat": 25.6751,
+      "lon": 94.1086
+    },
+    "file": "kohima.graph",
+    "name": "Kohima",
+    "nodes": 685,
+    "size_bytes": 110971
+  },
+  "kolkata": {
+    "arcs": 4579,
+    "bounds": {
+      "max_lat": 22.62848,
+      "max_lon": 88.420398,
+      "min_lat": 22.529109,
+      "min_lon": 88.29497
+    },
+    "center": {
+      "lat": 22.5726,
+      "lon": 88.3639
+    },
+    "file": "kolkata.graph",
+    "name": "Kolkata",
+    "nodes": 2657,
+    "size_bytes": 362179
+  },
+  "lucknow": {
+    "arcs": 3013,
+    "bounds": {
+      "max_lat": 26.89612,
+      "max_lon": 81.013335,
+      "min_lat": 26.801654,
+      "min_lon": 80.884714
+    },
+    "center": {
+      "lat": 26.8467,
+      "lon": 80.9462
+    },
+    "file": "lucknow.graph",
+    "name": "Lucknow",
+    "nodes": 1900,
+    "size_bytes": 240495
+  },
+  "mumbai": {
+    "arcs": 5203,
+    "bounds": {
+      "max_lat": 19.11889,
+      "max_lon": 72.936391,
+      "min_lat": 19.035151,
+      "min_lon": 72.824606
+    },
+    "center": {
+      "lat": 19.076,
+      "lon": 72.8777
+    },
+    "file": "mumbai.graph",
+    "name": "Mumbai",
+    "nodes": 3438,
+    "size_bytes": 419882
+  },
+  "panaji": {
+    "arcs": 1576,
+    "bounds": {
+      "max_lat": 15.55396,
+      "max_lon": 73.881135,
+      "min_lat": 15.448258,
+      "min_lon": 73.767355
+    },
+    "center": {
+      "lat": 15.4909,
+      "lon": 73.8278
+    },
+    "file": "panaji.graph",
+    "name": "Panaji",
+    "nodes": 960,
+    "size_bytes": 123640
+  },
+  "patna": {
+    "arcs": 2612,
+    "bounds": {
+      "max_lat": 25.632926,
+      "max_lon": 85.205277,
+      "min_lat": 25.534545,
+      "min_lon": 85.067912
+    },
+    "center": {
+      "lat": 25.5941,
+      "lon": 85.1376
+    },
+    "file": "patna.graph",
+    "name": "Patna",
+    "nodes": 1722,
+    "size_bytes": 210009
+  },
+  "puducherry": {
+    "arcs": 1433,
+    "bounds": {
+      "max_lat": 11.996042,
+      "max_lon": 79.842163,
+      "min_lat": 11.897719,
+      "min_lon": 79.740948
+    },
+    "center": {
+      "lat": 11.9416,
+      "lon": 79.8083
+    },
+    "file": "puducherry.graph",
+    "name": "Puducherry",
+    "nodes": 795,
+    "size_bytes": 110474
+  },
+  "raipur": {
+    "arcs": 2014,
+    "bounds": {
+      "max_lat": 21.333518,
+      "max_lon": 81.734754,
+      "min_lat": 21.199698,
+      "min_lon": 81.567659
+    },
+    "center": {
+      "lat": 21.2514,
+      "lon": 81.6296
+    },
+    "file": "raipur.graph",
+    "name": "Raipur",
+    "nodes": 1383,
+    "size_bytes": 163242
+  },
+  "ranchi": {
+    "arcs": 1432,
+    "bounds": {
+      "max_lat": 23.388228,
+      "max_lon": 85.367086,
+      "min_lat": 23.290529,
+      "min_lon": 85.237079
+    },
+    "center": {
+      "lat": 23.3441,
+      "lon": 85.3096
+    },
+    "file": "ranchi.graph",
+    "name": "Ranchi",
+    "nodes": 850,
+    "size_bytes": 111717
+  },
+  "shillong": {
+    "arcs": 1204,
+    "bounds": {
+      "max_lat": 25.62752,
+      "max_lon": 92.035672,
+      "min_lat": 25.525951,
+      "min_lon": 91.818459
+    },
+    "center": {
+      "lat": 25.5788,
+      "lon": 91.8933
+    },
+    "file": "shillong.graph",
+    "name": "Shillong",
+    "nodes": 617,
+    "size_bytes": 92338
+  },
+  "shimla": {
+    "arcs": 1060,
+    "bounds": {
+      "max_lat": 31.186811,
+      "max_lon": 77.263276,
+      "min_lat": 31.01722,
+      "min_lon": 76.989609
+    },
+    "center": {
+      "lat": 31.1048,
+      "lon": 77.1734
+    },
+    "file": "shimla.graph",
+    "name": "Shimla",
+    "nodes": 521,
+    "size_bytes": 81595
+  },
+  "srinagar": {
+    "arcs": 1758,
+    "bounds": {
+      "max_lat": 34.13564,
+      "max_lon": 74.871624,
+      "min_lat": 34.031421,
+      "min_lon": 74.720471
+    },
+    "center": {
+      "lat": 34.0837,
+      "lon": 74.7973
+    },
+    "file": "srinagar.graph",
+    "name": "Srinagar",
+    "nodes": 1079,
+    "size_bytes": 138026
+  },
+  "thiruvananthapuram": {
+    "arcs": 2485,
+    "bounds": {
+      "max_lat": 8.57698,
+      "max_lon": 76.991776,
+      "min_lat": 8.481032,
+      "min_lon": 76.882221
+    },
+    "center": {
+      "lat": 8.5241,
+      "lon": 76.9366
+    },
+    "file": "thiruvananthapuram.graph",
+    "name": "Thiruvananthapuram",
+    "nodes": 1402,
+    "size_bytes": 192655
+  }
+}
