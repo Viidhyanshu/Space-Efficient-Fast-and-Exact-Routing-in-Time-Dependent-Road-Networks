@@ -10,5 +10,8 @@ frontend/node_modules/
 frontend/out/
 
 
+# Environment files
+.env*
+
 *.swp
 *.log
