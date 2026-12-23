@@ -22,11 +22,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY --from=builder /app/bin/routing_engine ./bin/routing_engine
+COPY data/bengaluru_central.graph ./data/bengaluru_central.graph
 
 ENV PORT=8080
-ENV GRID_ROWS=12
-ENV GRID_COLS=12
+ENV GRAPH_PATH=data/bengaluru_central.graph
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "./bin/routing_engine --port ${PORT} --grid ${GRID_ROWS} ${GRID_COLS}"]
+CMD ["sh", "-c", "./bin/routing_engine --port ${PORT} --graph ${GRAPH_PATH}"]
