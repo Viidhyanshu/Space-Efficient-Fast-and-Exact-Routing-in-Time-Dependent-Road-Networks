@@ -50,7 +50,7 @@ public:
     // Return true if both coordinates fall within the loaded graph's bounding box (with padding).
     bool covers_coords(double src_lat, double src_lon,
                        double dst_lat, double dst_lon,
-                       double pad = 0.02) const;
+                       double pad = 0.002) const;
 
     // Replace the active graph (e.g. with a real OSM road network) and run Phase 1 + Phase 2.
     void load_graph(TimeDependentGraph new_graph);

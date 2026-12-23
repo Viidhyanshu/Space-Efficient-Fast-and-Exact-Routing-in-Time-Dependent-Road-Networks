@@ -152,7 +152,7 @@ export default function Home() {
   const insideDefaultBounds = (() => {
     if (!origin || !destination || !engineStats?.bounds) return false;
     const { min_lat, max_lat, min_lon, max_lon } = engineStats.bounds;
-    const pad = 0.02;
+    const pad = 0.002;
     return (
       origin.lat >= min_lat - pad &&
       origin.lat <= max_lat + pad &&
