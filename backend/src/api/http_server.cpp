@@ -34,10 +34,11 @@ std::unordered_map<std::string, std::string> parse_query_params(const std::strin
     return params;
 }
 
-bool resolve_od(RoutingEngine& engine,
+bool resolve_od(const RoutingEngine& engine,
                 const std::unordered_map<std::string, std::string>& params,
                 NodeId& src,
-                NodeId& dst) {
+                NodeId& dst,
+                std::string& error_out) {
     auto it_s = params.find("src");
     auto it_t = params.find("dst");
     if (it_s != params.end() && it_t != params.end()) {
@@ -56,11 +57,19 @@ bool resolve_od(RoutingEngine& engine,
         double slon = std::stod(it_slon->second);
         double dlat = std::stod(it_dlat->second);
         double dlon = std::stod(it_dlon->second);
-        engine.ensure_graph_covers(slat, slon, dlat, dlon);
+        if (!engine.covers_coords(slat, slon, dlat, dlon)) {
+            error_out = "Coordinates outside loaded map coverage";
+            return false;
+        }
         src = find_nearest_node(engine.graph(), slat, slon);
         dst = find_nearest_node(engine.graph(), dlat, dlon);
-        return src != INVALID_NODE && dst != INVALID_NODE;
+        if (src == INVALID_NODE || dst == INVALID_NODE) {
+            error_out = "No road node found near coordinates";
+            return false;
+        }
+        return true;
     }
+    error_out = "Missing src/dst or coordinates";
     return false;
 }
 
@@ -141,9 +150,10 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         if (method == "GET" && path == "/api/route") {
             NodeId src = INVALID_NODE;
             NodeId dst = INVALID_NODE;
-            if (!resolve_od(engine, params, src, dst)) {
+            std::string err;
+            if (!resolve_od(engine, params, src, dst, err)) {
                 return HttpResponse{400, "application/json",
-                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+                                    "{\"error\":\"" + err + "\"}"};
             }
             Timestamp dep = params.count("dep") ? std::stod(params["dep"]) : 28800.0;
             bool compare = !params.count("compare") || params["compare"] != "0";
@@ -159,9 +169,10 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         if (method == "GET" && path == "/api/profile") {
             NodeId src = INVALID_NODE;
             NodeId dst = INVALID_NODE;
-            if (!resolve_od(engine, params, src, dst)) {
+            std::string err;
+            if (!resolve_od(engine, params, src, dst, err)) {
                 return HttpResponse{400, "application/json",
-                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+                                    "{\"error\":\"" + err + "\"}"};
             }
             auto prof = engine.query_profile(src, dst);
             return HttpResponse{200, "application/json", engine.profile_to_json(prof)};
@@ -170,9 +181,10 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         if (method == "GET" && path == "/api/interval") {
             NodeId src = INVALID_NODE;
             NodeId dst = INVALID_NODE;
-            if (!resolve_od(engine, params, src, dst)) {
+            std::string err;
+            if (!resolve_od(engine, params, src, dst, err)) {
                 return HttpResponse{400, "application/json",
-                                    "{\"error\":\"Missing src/dst or coordinates\"}"};
+                                    "{\"error\":\"" + err + "\"}"};
             }
             Timestamp start = params.count("start") ? std::stod(params["start"]) : 25200.0;
             Timestamp end = params.count("end") ? std::stod(params["end"]) : 36000.0;

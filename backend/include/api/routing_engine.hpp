@@ -47,10 +47,10 @@ public:
                                             bool enforce_fifo = false);
     CustomizationStats apply_congestion_multiplier(ArcId arc_id, double multiplier);
 
-    // Rebuild the synthetic city grid to span [src, dst] if coordinates are outside current graph.
-    // Returns true if the graph was rebuilt.
-    bool ensure_graph_covers(double src_lat, double src_lon,
-                             double dst_lat, double dst_lon);
+    // Return true if both coordinates fall within the loaded graph's bounding box (with padding).
+    bool covers_coords(double src_lat, double src_lon,
+                       double dst_lat, double dst_lon,
+                       double pad = 0.02) const;
 
     // Replace the active graph (e.g. with a real OSM road network) and run Phase 1 + Phase 2.
     void load_graph(TimeDependentGraph new_graph);

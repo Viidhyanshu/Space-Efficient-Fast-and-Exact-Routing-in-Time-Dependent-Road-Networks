@@ -58,9 +58,16 @@ int main() {
     assert(r_upd.status_code == 200);
     assert(r_upd.body.find("\"customization_time_ms\":") != std::string::npos);
 
-    // 6. Error handling (400 / 404)
+    // 6. Error handling (400 / 404) & out-of-bounds does not swap graph
     auto r_400 = handle_http_request(engine, "GET", "/api/route");
     assert(r_400.status_code == 400);
+
+    auto r_oob = handle_http_request(
+        engine, "GET",
+        "/api/route?src_lat=19.076&src_lon=72.877&dst_lat=18.520&dst_lon=73.856&dep=28800");
+    assert(r_oob.status_code == 400);
+    assert(r_oob.body.find("outside loaded map coverage") != std::string::npos);
+    assert(engine.graph().num_nodes() == 36);
 
     auto r_404 = handle_http_request(engine, "GET", "/api/unknown");
     assert(r_404.status_code == 404);
