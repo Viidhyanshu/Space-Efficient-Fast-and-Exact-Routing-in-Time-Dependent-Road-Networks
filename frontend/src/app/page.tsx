@@ -17,13 +17,14 @@ import {
   fetchProfile,
   fetchRoute,
   fetchStats,
+  loadOsmGraph,
   updateTraffic,
   type EngineStats,
   type IntervalResponse,
   type ProfileResponse,
   type RouteResponse,
 } from "@/lib/catchupApi";
-import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
+import type { AlternativeRoute, LatLon, RoadArc, RoadNode } from "@/types/routing";
 
 const LAST_LOC_KEY = "routewise_last_location";
 
@@ -67,7 +68,9 @@ export default function Home() {
   const [routingLoading, setRoutingLoading] = useState(false);
   const [trafficSeq, setTrafficSeq] = useState(0);
   const [graphReadySeq, setGraphReadySeq] = useState(0);
-  const [coverageError, setCoverageError] = useState<string | null>(null);
+  const [activeGraphId, setActiveGraphId] = useState<string | null>(null);
+  const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
+  const [selectedAltIndex, setSelectedAltIndex] = useState(0);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -143,85 +146,106 @@ export default function Home() {
     };
   }, []);
 
-  // Validate origin/destination against the loaded city map bounds (no OSRM calls)
-  const outOfBounds = (() => {
+  // Hybrid routing:
+  // - Inside the startup city map bounds -> Option A (direct query, zero OSRM, no graph_id)
+  // - Anywhere outside -> Option B (load isolated graph with its own graph_id)
+  const insideDefaultBounds = (() => {
     if (!origin || !destination || !engineStats?.bounds) return false;
     const { min_lat, max_lat, min_lon, max_lon } = engineStats.bounds;
     const pad = 0.02;
     return (
-      origin.lat < min_lat - pad ||
-      origin.lat > max_lat + pad ||
-      origin.lon < min_lon - pad ||
-      origin.lon > max_lon + pad ||
-      destination.lat < min_lat - pad ||
-      destination.lat > max_lat + pad ||
-      destination.lon < min_lon - pad ||
-      destination.lon > max_lon + pad
+      origin.lat >= min_lat - pad &&
+      origin.lat <= max_lat + pad &&
+      origin.lon >= min_lon - pad &&
+      origin.lon <= max_lon + pad &&
+      destination.lat >= min_lat - pad &&
+      destination.lat <= max_lat + pad &&
+      destination.lon >= min_lon - pad &&
+      destination.lon <= max_lon + pad
     );
   })();
 
-  // Query the fixed backend graph directly for 24h Profile & Interval
+  // Load graph (Option B if outside startup city) then compute 24h Profile & Interval
   useEffect(() => {
-    if (!origin || !destination || !backendConnected) {
-      setCoverageError(null);
-      return;
-    }
-    if (outOfBounds) {
-      setCoverageError(
-        "Selected locations are outside the loaded city map coverage. Pick points inside the active city."
-      );
-      setRouteResult(null);
-      setProfileResult(null);
-      setIntervalResult(null);
-      setRoutingLoading(false);
-      return;
-    }
-    setCoverageError(null);
+    if (!origin || !destination || !backendConnected) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
     });
-    setGraphReadySeq((seq) => seq + 1);
 
-    Promise.all([
-      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
-      fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
-    ])
-      .then(([prof, iv]) => {
-        if (cancelled) return;
-        setProfileResult(prof);
-        setIntervalResult(iv);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setProfileResult(null);
-          setIntervalResult(null);
-        }
-      });
+    const loadProfileAndGraph = (gid: string | null) => {
+      setActiveGraphId(gid);
+      setGraphReadySeq((seq) => seq + 1);
+      Promise.all([
+        fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon, gid),
+        fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400, gid),
+      ])
+        .then(([prof, iv]) => {
+          if (cancelled) return;
+          setProfileResult(prof);
+          setIntervalResult(iv);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setProfileResult(null);
+            setIntervalResult(null);
+          }
+        });
 
-    if (graphNodes.length === 0) {
-      fetchGraph()
+      fetchGraph(gid)
         .then((g) => {
           if (cancelled) return;
           setGraphNodes(g.nodes);
           setGraphArcs(g.arcs);
         })
         .catch(() => {});
+    };
+
+    if (insideDefaultBounds) {
+      // Option A: route directly on startup fixed city graph (zero OSRM)
+      setAlternatives([]);
+      setSelectedAltIndex(0);
+      loadProfileAndGraph(null);
+    } else {
+      // Option B: dynamically load isolated graph under its own graph_id
+      loadOsmGraph(origin.lat, origin.lon, destination.lat, destination.lon)
+        .then((osmRes) => {
+          if (cancelled) return;
+          setAlternatives(osmRes.alternatives);
+          setSelectedAltIndex(0);
+          if (osmRes.stats) setEngineStats((prev) => prev ?? osmRes.stats);
+          loadProfileAndGraph(osmRes.graphId);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setProfileResult(null);
+            setIntervalResult(null);
+            setRoutingLoading(false);
+          }
+        });
     }
 
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, backendConnected, graphNodes.length, outOfBounds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [origin, destination, backendConnected]);
 
   // Query CCH-EA route whenever graph is ready, departureSec changes, or traffic updates
   useEffect(() => {
-    if (!origin || !destination || !backendConnected || graphReadySeq === 0 || outOfBounds) return;
+    if (!origin || !destination || !backendConnected || graphReadySeq === 0) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
     });
-    fetchRoute(origin.lat, origin.lon, destination.lat, destination.lon, departureSec)
+    fetchRoute(
+      origin.lat,
+      origin.lon,
+      destination.lat,
+      destination.lon,
+      departureSec,
+      activeGraphId
+    )
       .then((res) => {
         if (!cancelled) setRouteResult(res);
       })
@@ -234,15 +258,23 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected, outOfBounds]);
+  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected, activeGraphId]);
 
   // Refresh profile/interval after live traffic re-customization
   useEffect(() => {
     if (!origin || !destination || !backendConnected || trafficSeq === 0) return;
     let cancelled = false;
     Promise.all([
-      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon),
-      fetchInterval(origin.lat, origin.lon, destination.lat, destination.lon, 0, 86400),
+      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon, activeGraphId),
+      fetchInterval(
+        origin.lat,
+        origin.lon,
+        destination.lat,
+        destination.lon,
+        0,
+        86400,
+        activeGraphId
+      ),
     ])
       .then(([prof, iv]) => {
         if (cancelled) return;
@@ -253,7 +285,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, trafficSeq, backendConnected]);
+  }, [origin, destination, trafficSeq, backendConnected, activeGraphId]);
 
   const handleSimulateTraffic = useCallback(() => {
     if (!routeResult || routeResult.nodes.length < 2) return;
@@ -261,13 +293,13 @@ export default function Home() {
     const v = routeResult.nodes[1];
     const arc = graphArcs.find((a) => a.from === u && a.to === v);
     if (!arc) return;
-    updateTraffic(arc.id, 3.0)
+    updateTraffic(arc.id, 3.0, activeGraphId)
       .then((newStats) => {
-        setEngineStats(newStats);
+        if (!activeGraphId) setEngineStats(newStats);
         setTrafficSeq((s) => s + 1);
       })
       .catch(() => {});
-  }, [routeResult, graphArcs]);
+  }, [routeResult, graphArcs, activeGraphId]);
 
   const handleMapClick = useCallback(
     (coords: LatLon) => {
@@ -293,8 +325,9 @@ export default function Home() {
           onLocationFound={handleLocationFound}
           onSwap={handleSwap}
           onClose={() => setDirectionsOpen(false)}
-          alternatives={[]}
-          selectedAltIndex={0}
+          alternatives={alternatives}
+          selectedAltIndex={selectedAltIndex}
+          onSelectAlternative={setSelectedAltIndex}
           cchTravelTimeSec={routeResult?.found ? routeResult.travel_time : null}
           departureSec={departureSec}
         />
@@ -342,26 +375,21 @@ export default function Home() {
         directionsOpen={directionsOpen}
       />
 
-      {/* Out-of-coverage warning banner */}
-      {coverageError && (
-        <div
-          className={`fixed top-4 left-1/2 -translate-x-1/2 z-30 max-w-md px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium border ${
-            theme === "dark"
-              ? "bg-amber-950/90 text-amber-200 border-amber-700"
-              : "bg-amber-50 text-amber-900 border-amber-300"
-          }`}
-        >
-          {coverageError}
-        </div>
-      )}
-
       <RoutingMap
         theme={theme}
         nodes={graphNodes}
         arcs={[]}
         activePath={routeResult?.nodes ?? []}
-        activeCoordinates={routeResult?.found ? routeResult.coordinates : undefined}
-        alternativePaths={[]}
+        activeCoordinates={
+          alternatives.length > 0
+            ? alternatives[selectedAltIndex]?.coordinates
+            : routeResult?.found
+              ? routeResult.coordinates
+              : undefined
+        }
+        alternativePaths={alternatives
+          .filter((_, idx) => idx !== selectedAltIndex)
+          .map((alt) => alt.coordinates)}
         userLocation={userLocation}
         userLocationZoom={userLocationZoom}
         userLocationSeq={userLocationSeq}

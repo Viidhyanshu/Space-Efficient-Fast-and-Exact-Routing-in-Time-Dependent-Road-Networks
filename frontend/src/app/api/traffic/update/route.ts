@@ -18,7 +18,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
 
-  const res = await fetch(`${API_BASE}/api/traffic/update`, {
+  const graphId = req.nextUrl.searchParams.get("graph_id");
+  const qs = graphId ? `?graph_id=${encodeURIComponent(graphId)}` : "";
+
+  const res = await fetch(`${API_BASE}/api/traffic/update${qs}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

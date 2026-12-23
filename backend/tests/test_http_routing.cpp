@@ -103,6 +103,48 @@ int main() {
     }
     for (auto& th : threads) th.join();
 
+    // 8. GraphStore isolates dynamic graphs (Option B) without touching default engine (Option A)
+    GraphStore store(engine, 2);
+    const std::string tiny_a =
+        "2 1\n"
+        "0 28.600000 77.200000\n"
+        "1 28.610000 77.210000\n"
+        "0 1 2 0 100 43200 100\n";
+    const std::string tiny_b =
+        "3 2\n"
+        "0 19.070000 72.870000\n"
+        "1 19.080000 72.880000\n"
+        "2 19.090000 72.890000\n"
+        "0 1 2 0 100 43200 100\n"
+        "1 2 2 0 100 43200 100\n";
+    const std::string tiny_c =
+        "2 1\n"
+        "0 12.970000 77.590000\n"
+        "1 12.980000 77.600000\n"
+        "0 1 2 0 100 43200 100\n";
+
+    auto ra = handle_http_request(store, "POST", "/api/graph/load", tiny_a, "test-secret");
+    assert(ra.status_code == 200);
+    assert(ra.body.find("\"graph_id\":\"g1\"") != std::string::npos);
+
+    auto rb = handle_http_request(store, "POST", "/api/graph/load", tiny_b, "test-secret");
+    assert(rb.status_code == 200);
+    assert(rb.body.find("\"graph_id\":\"g2\"") != std::string::npos);
+
+    // Default engine still has 36 nodes; g1 has 2; g2 has 3
+    assert(handle_http_request(store, "GET", "/api/stats").body.find("\"nodes\":36") != std::string::npos);
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g1").body.find("\"nodes\":2") != std::string::npos);
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g2").body.find("\"nodes\":3") != std::string::npos);
+
+    // Touch g1 so g2 becomes LRU, then add g3 -> g2 is evicted
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g1").status_code == 200);
+    auto rc = handle_http_request(store, "POST", "/api/graph/load", tiny_c, "test-secret");
+    assert(rc.status_code == 200);
+    assert(rc.body.find("\"graph_id\":\"g3\"") != std::string::npos);
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g1").status_code == 200);
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g2").status_code == 404);
+    assert(handle_http_request(store, "GET", "/api/stats?graph_id=g3").status_code == 200);
+
     std::cout << "test_http_routing passed!\n";
     return 0;
 }

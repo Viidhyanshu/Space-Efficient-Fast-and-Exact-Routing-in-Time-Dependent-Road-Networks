@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import type { AlternativeRoute, RouteStep } from "@/types/routing";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+const ADMIN_API_KEY = process.env.ADMIN_API_KEY ?? "";
+
+function backendLoadHeaders(): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "text/plain" };
+  if (ADMIN_API_KEY) h["X-API-Key"] = ADMIN_API_KEY;
+  return h;
+}
 
 interface OverpassNode {
   type: "node";
@@ -288,14 +295,20 @@ export async function GET(req: NextRequest) {
     const [loadRes, alternatives] = await Promise.all([
       fetch(`${API_BASE}/api/graph/load`, {
         method: "POST",
-        headers: { "Content-Type": "text/plain" },
+        headers: backendLoadHeaders(),
         body: cachedPayload,
       }),
       altsPromise,
     ]);
     if (loadRes.ok) {
-      const stats = await loadRes.json();
-      return NextResponse.json({ ok: true, cached: true, stats, alternatives });
+      const stats = (await loadRes.json()) as { graph_id?: string };
+      return NextResponse.json({
+        ok: true,
+        cached: true,
+        graph_id: stats.graph_id ?? null,
+        stats,
+        alternatives,
+      });
     }
   }
 
@@ -308,14 +321,20 @@ export async function GET(req: NextRequest) {
       const [loadRes, alternatives] = await Promise.all([
         fetch(`${API_BASE}/api/graph/load`, {
           method: "POST",
-          headers: { "Content-Type": "text/plain" },
+          headers: backendLoadHeaders(),
           body: osrmPayload,
         }),
         altsPromise,
       ]);
       if (loadRes.ok) {
-        const stats = await loadRes.json();
-        return NextResponse.json({ ok: true, source: "osrm-corridor", stats, alternatives });
+        const stats = (await loadRes.json()) as { graph_id?: string };
+        return NextResponse.json({
+          ok: true,
+          source: "osrm-corridor",
+          graph_id: stats.graph_id ?? null,
+          stats,
+          alternatives,
+        });
       }
     }
   }
@@ -505,7 +524,7 @@ export async function GET(req: NextRequest) {
     const [loadRes, alternatives] = await Promise.all([
       fetch(`${API_BASE}/api/graph/load`, {
         method: "POST",
-        headers: { "Content-Type": "text/plain" },
+        headers: backendLoadHeaders(),
         body: payload,
       }),
       altsPromise,
@@ -514,8 +533,13 @@ export async function GET(req: NextRequest) {
     if (!loadRes.ok) {
       return NextResponse.json({ error: "Backend failed to load OSM graph" }, { status: 502 });
     }
-    const stats = await loadRes.json();
-    return NextResponse.json({ ok: true, stats, alternatives });
+    const stats = (await loadRes.json()) as { graph_id?: string };
+    return NextResponse.json({
+      ok: true,
+      graph_id: stats.graph_id ?? null,
+      stats,
+      alternatives,
+    });
   } catch (err) {
     const fallbackPayload = await fetchOsrmCorridorGraph(srcLat, srcLon, dstLat, dstLon, 150);
     if (fallbackPayload) {
@@ -523,14 +547,20 @@ export async function GET(req: NextRequest) {
       const [loadRes, alternatives] = await Promise.all([
         fetch(`${API_BASE}/api/graph/load`, {
           method: "POST",
-          headers: { "Content-Type": "text/plain" },
+          headers: backendLoadHeaders(),
           body: fallbackPayload,
         }),
         altsPromise,
       ]);
       if (loadRes.ok) {
-        const stats = await loadRes.json();
-        return NextResponse.json({ ok: true, source: "osrm-fallback", stats, alternatives });
+        const stats = (await loadRes.json()) as { graph_id?: string };
+        return NextResponse.json({
+          ok: true,
+          source: "osrm-fallback",
+          graph_id: stats.graph_id ?? null,
+          stats,
+          alternatives,
+        });
       }
     }
     return NextResponse.json(

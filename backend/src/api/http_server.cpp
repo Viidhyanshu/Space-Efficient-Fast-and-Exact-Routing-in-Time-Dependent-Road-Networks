@@ -255,9 +255,94 @@ HttpResponse handle_http_request(RoutingEngine& engine,
     return HttpResponse{404, "application/json", "{\"error\":\"Not found\"}"};
 }
 
+GraphStore::GraphStore(RoutingEngine& default_engine, std::size_t max_dynamic)
+    : default_engine_(default_engine), max_dynamic_(max_dynamic) {}
+
+RoutingEngine* GraphStore::get(const std::string& graph_id) {
+    if (graph_id.empty()) return &default_engine_;
+    auto it = entries_.find(graph_id);
+    if (it == entries_.end()) return nullptr;
+    lru_.splice(lru_.begin(), lru_, it->second.second);
+    return it->second.first.get();
+}
+
+std::string GraphStore::add(TimeDependentGraph graph) {
+    const std::string id = "g" + std::to_string(next_id_++);
+    auto engine = std::make_unique<RoutingEngine>(std::move(graph));
+    lru_.push_front(id);
+    entries_.emplace(id, std::make_pair(std::move(engine), lru_.begin()));
+    while (entries_.size() > max_dynamic_ && !lru_.empty()) {
+        const std::string victim = lru_.back();
+        lru_.pop_back();
+        entries_.erase(victim);
+    }
+    return id;
+}
+
+HttpResponse handle_http_request(GraphStore& store,
+                                 const std::string& method,
+                                 const std::string& target_url,
+                                 const std::string& body,
+                                 const std::string& api_key) {
+    if (method == "OPTIONS") {
+        return HttpResponse{204, "text/plain", ""};
+    }
+    if (body.size() > MAX_REQUEST_BODY_BYTES) {
+        return HttpResponse{413, "application/json",
+                            "{\"error\":\"Payload too large\"}"};
+    }
+
+    std::string path = target_url;
+    std::string query;
+    std::size_t qpos = target_url.find('?');
+    if (qpos != std::string::npos) {
+        path = target_url.substr(0, qpos);
+        query = target_url.substr(qpos + 1);
+    }
+    auto params = parse_query_params(query);
+
+    if (method == "POST" && path == "/api/graph/load") {
+        if (!is_authorized_admin(api_key)) {
+            return HttpResponse{401, "application/json",
+                                "{\"error\":\"Unauthorized\"}"};
+        }
+        try {
+            std::istringstream iss(body);
+            TimeDependentGraph loaded = load_graph_from_stream(iss);
+            if (loaded.num_nodes() == 0) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Empty graph\"}"};
+            }
+            const std::string gid = store.add(std::move(loaded));
+            RoutingEngine* added = store.get(gid);
+            std::string stats = added->stats_json();
+            if (!stats.empty() && stats.front() == '{') {
+                stats.insert(1, "\"graph_id\":\"" + gid + "\",");
+            }
+            return HttpResponse{200, "application/json", stats};
+        } catch (const std::exception& ex) {
+            return HttpResponse{400, "application/json",
+                                std::string("{\"error\":\"") + ex.what() + "\"}"};
+        }
+    }
+
+    std::string graph_id;
+    auto it_gid = params.find("graph_id");
+    if (it_gid != params.end()) {
+        graph_id = it_gid->second;
+    }
+    RoutingEngine* target = store.get(graph_id);
+    if (target == nullptr) {
+        return HttpResponse{404, "application/json",
+                            "{\"error\":\"Graph not found or expired\"}"};
+    }
+    return handle_http_request(*target, method, target_url, body, api_key);
+}
+
 HttpServer::HttpServer(RoutingEngine& engine) : engine_(engine) {}
 
 bool HttpServer::serve(uint16_t port) {
+    GraphStore store(engine_, 16);
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return false;
 
@@ -342,7 +427,7 @@ bool HttpServer::serve(uint16_t port) {
             std::string version;
             hss >> method >> target_url >> version;
 
-            resp = handle_http_request(engine_, method, target_url, body, api_key);
+            resp = handle_http_request(store, method, target_url, body, api_key);
         }
 
         std::ostringstream out;

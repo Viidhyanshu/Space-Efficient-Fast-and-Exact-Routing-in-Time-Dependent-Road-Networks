@@ -3,6 +3,7 @@ import type { AlternativeRoute, RoadArc, RoadNode } from "@/types/routing";
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 
 export interface EngineStats {
+  graph_id?: string;
   nodes: number;
   arcs: number;
   cch_edges: number;
@@ -91,11 +92,18 @@ export async function fetchStats(): Promise<EngineStats> {
   return getJson<EngineStats>("/api/stats");
 }
 
-export async function fetchGraph(): Promise<GraphResponse> {
-  return getJson<GraphResponse>("/api/graph");
+function withGraphId(path: string, graphId?: string | null): string {
+  if (!graphId) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}graph_id=${encodeURIComponent(graphId)}`;
+}
+
+export async function fetchGraph(graphId?: string | null): Promise<GraphResponse> {
+  return getJson<GraphResponse>(withGraphId("/api/graph", graphId));
 }
 
 export interface OsmLoadResult {
+  graphId: string | null;
   stats: EngineStats | null;
   alternatives: AlternativeRoute[];
 }
@@ -129,18 +137,20 @@ export async function loadOsmGraph(
     const res = await fetch(
       `/api/osm-graph?srcLat=${srcLat}&srcLon=${srcLon}&dstLat=${dstLat}&dstLon=${dstLon}${skipAlts ? "&skipAlts=1" : ""}`
     );
-    if (!res.ok) return { stats: null, alternatives: [] };
+    if (!res.ok) return { graphId: null, stats: null, alternatives: [] };
     const data = (await res.json()) as {
       ok?: boolean;
+      graph_id?: string | null;
       stats?: EngineStats;
       alternatives?: AlternativeRoute[];
     };
     return {
+      graphId: data.graph_id ?? data.stats?.graph_id ?? null,
       stats: data.stats ?? null,
       alternatives: data.alternatives ?? [],
     };
   } catch {
-    return { stats: null, alternatives: [] };
+    return { graphId: null, stats: null, alternatives: [] };
   }
 }
 
@@ -149,10 +159,14 @@ export async function fetchRoute(
   srcLon: number,
   dstLat: number,
   dstLon: number,
-  depSec: number
+  depSec: number,
+  graphId?: string | null
 ): Promise<RouteResponse> {
   return getJson<RouteResponse>(
-    `/api/route?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&dep=${depSec}&compare=1`
+    withGraphId(
+      `/api/route?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&dep=${depSec}&compare=1`,
+      graphId
+    )
   );
 }
 
@@ -160,10 +174,14 @@ export async function fetchProfile(
   srcLat: number,
   srcLon: number,
   dstLat: number,
-  dstLon: number
+  dstLon: number,
+  graphId?: string | null
 ): Promise<ProfileResponse> {
   return getJson<ProfileResponse>(
-    `/api/profile?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}`
+    withGraphId(
+      `/api/profile?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}`,
+      graphId
+    )
   );
 }
 
@@ -173,18 +191,24 @@ export async function fetchInterval(
   dstLat: number,
   dstLon: number,
   startSec: number,
-  endSec: number
+  endSec: number,
+  graphId?: string | null
 ): Promise<IntervalResponse> {
   return getJson<IntervalResponse>(
-    `/api/interval?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&start=${startSec}&end=${endSec}`
+    withGraphId(
+      `/api/interval?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&start=${startSec}&end=${endSec}`,
+      graphId
+    )
   );
 }
 
 export async function updateTraffic(
   arcId: number,
-  multiplier: number
+  multiplier: number,
+  graphId?: string | null
 ): Promise<EngineStats> {
-  const res = await fetch(`/api/traffic/update`, {
+  const qs = graphId ? `?graph_id=${encodeURIComponent(graphId)}` : "";
+  const res = await fetch(`/api/traffic/update${qs}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ arc: arcId, multiplier }),
