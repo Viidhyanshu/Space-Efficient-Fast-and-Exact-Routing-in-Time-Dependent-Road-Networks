@@ -146,6 +146,18 @@ void RoutingEngine::append_path_coords_json(std::string& out,
 std::string RoutingEngine::stats_json() const {
     const std::size_t expansion_bytes =
         customization_stats_.total_expansions * sizeof(Expansion);
+    double min_lat = 0.0, max_lat = 0.0, min_lon = 0.0, max_lon = 0.0;
+    if (graph_.num_nodes() > 0) {
+        min_lat = max_lat = graph_.node_location(0).lat;
+        min_lon = max_lon = graph_.node_location(0).lon;
+        for (NodeId u = 1; u < graph_.num_nodes(); ++u) {
+            const auto& loc = graph_.node_location(u);
+            min_lat = std::min(min_lat, loc.lat);
+            max_lat = std::max(max_lat, loc.lat);
+            min_lon = std::min(min_lon, loc.lon);
+            max_lon = std::max(max_lon, loc.lon);
+        }
+    }
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(3);
     oss << "{"
@@ -159,7 +171,12 @@ std::string RoutingEngine::stats_json() const {
         << "\"phase1_time_ms\":" << phase1_time_ms_ << ","
         << "\"customization_time_ms\":" << customization_stats_.elapsed_ms << ","
         << "\"beta\":" << beta_ << ","
-        << "\"epsilon\":" << epsilon_
+        << "\"epsilon\":" << epsilon_ << ","
+        << std::setprecision(6)
+        << "\"bounds\":{\"min_lat\":" << min_lat
+        << ",\"max_lat\":" << max_lat
+        << ",\"min_lon\":" << min_lon
+        << ",\"max_lon\":" << max_lon << "}"
         << "}";
     return oss.str();
 }

@@ -3,6 +3,8 @@
 #include <cassert>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace catchup;
 
@@ -71,6 +73,20 @@ int main() {
 
     auto r_404 = handle_http_request(engine, "GET", "/api/unknown");
     assert(r_404.status_code == 404);
+
+    // 7. Concurrent read-only queries share the immutable graph safely
+    assert(r_stats.body.find("\"bounds\":{") != std::string::npos);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&engine, t]() {
+            double dep = 25200.0 + t * 3600.0;
+            auto r = handle_http_request(
+                engine, "GET", "/api/route?src=0&dst=35&dep=" + std::to_string(dep));
+            assert(r.status_code == 200);
+            assert(r.body.find("\"found\":true") != std::string::npos);
+        });
+    }
+    for (auto& th : threads) th.join();
 
     std::cout << "test_http_routing passed!\n";
     return 0;
