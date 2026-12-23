@@ -620,9 +620,8 @@ export default function DirectionsPanel({
           >
             {alternatives.map((alt, idx) => {
               const isSelected = idx === selectedAltIndex;
-              const durSec = !isSelected
-                ? alt.durationSec
-                : idx === 0 && cchTravelTimeSec != null
+              const durSec =
+                idx === 0 && cchTravelTimeSec != null
                   ? cchTravelTimeSec
                   : alt.durationSec * timeDependentMultiplier(departureSec, idx);
               return (

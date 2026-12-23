@@ -551,15 +551,23 @@ pie showData
 - The index stores only expansions and scalar bounds (no per-arc travel-time functions), at about 1.4–1.6 expansions per arc.
 - Customization is currently much slower per arc than the paper's implementation. Profiling it on a large graph is the top roadmap item.
 
-### 11.3 Real-data benchmark (fill in after running)
+### 11.3 Measured on real OSM city graphs
+
+Real OpenStreetMap arterial road networks (`motorway|trunk|primary|secondary|tertiary`, largest connected component, 250 m decimation) from `backend/data/cities/` with **synthetic 5-breakpoint rush-hour profiles**, `β = 1000`, `ε = 1.0 s`, 20 random OD queries each (**0 mismatches** vs TD-Dijkstra):
 
 ```bash
-./bin/benchmark_catchup --dimacs USA-road-t.NY.gr USA-road-d.NY.co
+./backend/bin/benchmark_catchup --graph backend/data/cities/bengaluru.graph
 ```
 
-| Graph | Nodes | Arcs | CCH arcs | Phase 1 [s] | Phase 2 [s] | Index [MB] | EA [ms] | TD-Dijkstra [ms] | Speed-up |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| *(NY, synthetic profiles)* | — | — | — | — | — | — | — | — | — |
+| Graph | Nodes | Arcs | CCH edges | Phase 1 [ms] | Phase 2 [ms] | Index [KB] | Exp / arc | Single-exp | EA [ms] | TD-Dijkstra [ms] | Speed-up |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bengaluru | 3,741 | 5,974 | 16,194 | 117.45 | 141.64 | 311.41 | 1.06 | 98.49 % | 0.17 | 0.29 | 1.66× |
+| Mumbai | 3,438 | 5,203 | 14,426 | 102.84 | 91.33 | 249.47 | 1.05 | 98.77 % | 0.07 | 0.26 | 3.75× |
+| New Delhi | 2,934 | 4,373 | 13,180 | 88.04 | 73.92 | 217.31 | 1.00 | 99.95 % | 0.12 | 0.19 | 1.60× |
+| Hyderabad | 2,675 | 4,475 | 11,273 | 77.91 | 102.36 | 229.12 | 1.05 | 98.64 % | 0.11 | 0.21 | 1.80× |
+| Kolkata | 2,657 | 4,579 | 11,781 | 81.38 | 140.76 | 258.31 | 1.09 | 97.72 % | 0.13 | 0.21 | 1.54× |
+
+*Note: All 30 Indian capital graphs are available in `backend/data/cities/`. Index size counts 16-byte expansions only (smaller than the 342–467 KB input profiles on all five cities). A larger state/national `.osm.pbf` benchmark (100 K+ nodes) remains on the roadmap.*
 
 ### 11.4 Reference results from the paper
 
@@ -593,8 +601,8 @@ Being explicit about where this implementation departs from the paper:
 Other limitations:
 
 - Not yet benchmarked at continental scale; the speed-up claims of the paper are **not** reproduced here.
-- **Intercity web demo uses OSRM corridor extraction:** For trips spanning `> 0.45°` (~50 km), the frontend's `/api/osm-graph` route fetches candidate routes from the public OSRM API and loads only those corridor roads into CATCHUp, so it does not search a full national road network.
-- **Single-graph server state & open write endpoints:** The C++ HTTP server currently holds one active graph in memory (so concurrent users searching different cities overwrite each other's map), and `POST /api/graph/load` and `POST /api/traffic/update` are unauthenticated with no upload size cap — intended for local single-user demos only until isolated/secured.
+- **City-scoped web demo (no OSRM in routing path):** The frontend queries one fixed real OSM city graph loaded at startup (default: Bengaluru, or any of the 30 Indian capitals in `backend/data/cities/`) and draws `routeResult.coordinates` returned directly by CATCHUp. Searches outside the loaded city's bounds show a coverage warning and return `400` from the backend.
+- **Write endpoints require `ADMIN_API_KEY`:** `POST /api/graph/load` and `POST /api/traffic/update` require `X-API-Key` matching `ADMIN_API_KEY` (401 if missing/wrong) and cap uploads at 10 MB (413). The Next.js `/api/traffic/update` route proxies traffic updates server-side so the browser never sees the key.
 - Periodic 24-hour profiles only (no per-weekday switching at runtime).
 - One travel-time profile per arc; turn costs and turn restrictions are not modelled.
 

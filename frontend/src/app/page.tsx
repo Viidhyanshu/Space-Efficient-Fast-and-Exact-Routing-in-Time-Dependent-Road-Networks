@@ -12,7 +12,6 @@ import { DirectionsPanel, type LocationPoint } from "@/components/DirectionsPane
 import { CatchupPanel } from "@/components/CatchupPanel";
 import { getCurrentLocation } from "@/lib/geolocation";
 import {
-  fetchAlternatives,
   fetchGraph,
   fetchInterval,
   fetchProfile,
@@ -24,7 +23,7 @@ import {
   type ProfileResponse,
   type RouteResponse,
 } from "@/lib/catchupApi";
-import type { AlternativeRoute, LatLon, RoadArc, RoadNode } from "@/types/routing";
+import type { LatLon, RoadArc, RoadNode } from "@/types/routing";
 
 const LAST_LOC_KEY = "routewise_last_location";
 
@@ -68,8 +67,7 @@ export default function Home() {
   const [routingLoading, setRoutingLoading] = useState(false);
   const [trafficSeq, setTrafficSeq] = useState(0);
   const [graphReadySeq, setGraphReadySeq] = useState(0);
-  const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
-  const [selectedAltIndex, setSelectedAltIndex] = useState(0);
+  const [coverageError, setCoverageError] = useState<string | null>(null);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -145,29 +143,40 @@ export default function Home() {
     };
   }, []);
 
-  // Fetch fast OSRM route geometry & turn-by-turn steps immediately (~300ms)
-  useEffect(() => {
-    if (!origin || !destination) {
-      setAlternatives([]);
-      return;
-    }
-    let cancelled = false;
-    fetchAlternatives(origin.lat, origin.lon, destination.lat, destination.lon)
-      .then((alts) => {
-        if (!cancelled) {
-          setAlternatives(alts);
-          setSelectedAltIndex(0);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [origin, destination]);
+  // Validate origin/destination against the loaded city map bounds (no OSRM calls)
+  const outOfBounds = (() => {
+    if (!origin || !destination || !engineStats?.bounds) return false;
+    const { min_lat, max_lat, min_lon, max_lon } = engineStats.bounds;
+    const pad = 0.02;
+    return (
+      origin.lat < min_lat - pad ||
+      origin.lat > max_lat + pad ||
+      origin.lon < min_lon - pad ||
+      origin.lon > max_lon + pad ||
+      destination.lat < min_lat - pad ||
+      destination.lat > max_lat + pad ||
+      destination.lon < min_lon - pad ||
+      destination.lon > max_lon + pad
+    );
+  })();
 
   // Query the fixed backend graph directly for 24h Profile & Interval
   useEffect(() => {
-    if (!origin || !destination || !backendConnected) return;
+    if (!origin || !destination || !backendConnected) {
+      setCoverageError(null);
+      return;
+    }
+    if (outOfBounds) {
+      setCoverageError(
+        "Selected locations are outside the loaded city map coverage. Pick points inside the active city."
+      );
+      setRouteResult(null);
+      setProfileResult(null);
+      setIntervalResult(null);
+      setRoutingLoading(false);
+      return;
+    }
+    setCoverageError(null);
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
@@ -203,11 +212,11 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, backendConnected, graphNodes.length]);
+  }, [origin, destination, backendConnected, graphNodes.length, outOfBounds]);
 
   // Query CCH-EA route whenever graph is ready, departureSec changes, or traffic updates
   useEffect(() => {
-    if (!origin || !destination || !backendConnected || graphReadySeq === 0) return;
+    if (!origin || !destination || !backendConnected || graphReadySeq === 0 || outOfBounds) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) setRoutingLoading(true);
@@ -225,7 +234,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected]);
+  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected, outOfBounds]);
 
   // Refresh profile/interval after live traffic re-customization
   useEffect(() => {
@@ -284,9 +293,8 @@ export default function Home() {
           onLocationFound={handleLocationFound}
           onSwap={handleSwap}
           onClose={() => setDirectionsOpen(false)}
-          alternatives={alternatives}
-          selectedAltIndex={selectedAltIndex}
-          onSelectAlternative={setSelectedAltIndex}
+          alternatives={[]}
+          selectedAltIndex={0}
           cchTravelTimeSec={routeResult?.found ? routeResult.travel_time : null}
           departureSec={departureSec}
         />
@@ -334,15 +342,26 @@ export default function Home() {
         directionsOpen={directionsOpen}
       />
 
+      {/* Out-of-coverage warning banner */}
+      {coverageError && (
+        <div
+          className={`fixed top-4 left-1/2 -translate-x-1/2 z-30 max-w-md px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium border ${
+            theme === "dark"
+              ? "bg-amber-950/90 text-amber-200 border-amber-700"
+              : "bg-amber-50 text-amber-900 border-amber-300"
+          }`}
+        >
+          {coverageError}
+        </div>
+      )}
+
       <RoutingMap
         theme={theme}
         nodes={graphNodes}
         arcs={[]}
         activePath={routeResult?.nodes ?? []}
-        activeCoordinates={alternatives[selectedAltIndex]?.coordinates}
-        alternativePaths={alternatives
-          .filter((_, idx) => idx !== selectedAltIndex)
-          .map((alt) => alt.coordinates)}
+        activeCoordinates={routeResult?.found ? routeResult.coordinates : undefined}
+        alternativePaths={[]}
         userLocation={userLocation}
         userLocationZoom={userLocationZoom}
         userLocationSeq={userLocationSeq}
