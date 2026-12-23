@@ -1,6 +1,7 @@
 #include "api/http_server.hpp"
 #include "utils/network_loader.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -54,11 +55,25 @@ int main() {
     assert(r_iv.status_code == 200);
     assert(r_iv.body.find("\"best_departure_time\":") != std::string::npos);
 
-    // 5. POST /api/traffic/update
+    // 5. Write endpoints require ADMIN_API_KEY and reject oversized payloads
+    setenv("ADMIN_API_KEY", "test-secret", 1);
+    auto r_unauth_load = handle_http_request(engine, "POST", "/api/graph/load", "0 0\n");
+    assert(r_unauth_load.status_code == 401);
+    auto r_unauth_upd = handle_http_request(engine, "POST", "/api/traffic/update",
+                                            "{\"arc\":0,\"multiplier\":2.0}");
+    assert(r_unauth_upd.status_code == 401);
+    auto r_wrong_key = handle_http_request(engine, "POST", "/api/traffic/update",
+                                           "{\"arc\":0,\"multiplier\":2.0}", "wrong");
+    assert(r_wrong_key.status_code == 401);
+
     auto r_upd = handle_http_request(engine, "POST", "/api/traffic/update",
-                                     "{\"arc\":0,\"multiplier\":2.0}");
+                                     "{\"arc\":0,\"multiplier\":2.0}", "test-secret");
     assert(r_upd.status_code == 200);
     assert(r_upd.body.find("\"customization_time_ms\":") != std::string::npos);
+
+    std::string huge_body(11 * 1024 * 1024, 'x');
+    auto r_huge = handle_http_request(engine, "POST", "/api/graph/load", huge_body, "test-secret");
+    assert(r_huge.status_code == 413);
 
     // 6. Error handling (400 / 404) & out-of-bounds does not swap graph
     auto r_400 = handle_http_request(engine, "GET", "/api/route");

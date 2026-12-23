@@ -2,6 +2,7 @@
 #include "utils/network_loader.hpp"
 #include <arpa/inet.h>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
@@ -73,12 +74,24 @@ bool resolve_od(const RoutingEngine& engine,
     return false;
 }
 
+constexpr std::size_t MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
+
+bool is_authorized_admin(const std::string& api_key) {
+    const char* expected = std::getenv("ADMIN_API_KEY");
+    if (expected == nullptr || expected[0] == '\0') {
+        return false;
+    }
+    return api_key == expected;
+}
+
 std::string status_text(int code) {
     switch (code) {
         case 200: return "OK";
         case 204: return "No Content";
         case 400: return "Bad Request";
+        case 401: return "Unauthorized";
         case 404: return "Not Found";
+        case 413: return "Payload Too Large";
         default: return "Internal Server Error";
     }
 }
@@ -103,9 +116,15 @@ bool extract_json_number(const std::string& json, const std::string& key, double
 HttpResponse handle_http_request(RoutingEngine& engine,
                                  const std::string& method,
                                  const std::string& target_url,
-                                 const std::string& body) {
+                                 const std::string& body,
+                                 const std::string& api_key) {
     if (method == "OPTIONS") {
         return HttpResponse{204, "text/plain", ""};
+    }
+
+    if (body.size() > MAX_REQUEST_BODY_BYTES) {
+        return HttpResponse{413, "application/json",
+                            "{\"error\":\"Payload too large\"}"};
     }
 
     std::string path = target_url;
@@ -193,6 +212,10 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         }
 
         if (method == "POST" && path == "/api/graph/load") {
+            if (!is_authorized_admin(api_key)) {
+                return HttpResponse{401, "application/json",
+                                    "{\"error\":\"Unauthorized\"}"};
+            }
             std::istringstream iss(body);
             TimeDependentGraph loaded = load_graph_from_stream(iss);
             if (loaded.num_nodes() == 0) {
@@ -204,6 +227,10 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         }
 
         if (method == "POST" && path == "/api/traffic/update") {
+            if (!is_authorized_admin(api_key)) {
+                return HttpResponse{401, "application/json",
+                                    "{\"error\":\"Unauthorized\"}"};
+            }
             double arc_val = -1.0;
             double mult_val = -1.0;
             if (params.count("arc") && params.count("multiplier")) {
@@ -271,8 +298,9 @@ bool HttpServer::serve(uint16_t port) {
         std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
         std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
 
-        // Parse Content-Length (case-insensitive) and read remaining body bytes
+        // Parse Content-Length and X-API-Key (case-insensitive)
         std::size_t content_length = 0;
+        std::string api_key;
         {
             std::string lower_hdr = header_block;
             for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -281,23 +309,41 @@ bool HttpServer::serve(uint16_t port) {
                 content_length = static_cast<std::size_t>(
                     std::stoull(lower_hdr.substr(cl_pos + 15)));
             }
+            std::size_t key_pos = lower_hdr.find("x-api-key:");
+            if (key_pos != std::string::npos) {
+                std::size_t val_start = key_pos + 10;
+                while (val_start < header_block.size() &&
+                       (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
+                    ++val_start;
+                }
+                std::size_t val_end = header_block.find("\r\n", val_start);
+                api_key = (val_end == std::string::npos)
+                              ? header_block.substr(val_start)
+                              : header_block.substr(val_start, val_end - val_start);
+            }
         }
-        while (body.size() < content_length) {
-            ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
-            if (n <= 0) break;
-            body.append(buf, static_cast<std::size_t>(n));
-        }
-        if (content_length > 0 && body.size() > content_length) {
-            body.resize(content_length);
-        }
+        HttpResponse resp;
+        if (content_length > MAX_REQUEST_BODY_BYTES) {
+            resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
+        } else {
+            while (body.size() < content_length) {
+                ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+                if (n <= 0) break;
+                body.append(buf, static_cast<std::size_t>(n));
+                if (body.size() > MAX_REQUEST_BODY_BYTES) break;
+            }
+            if (content_length > 0 && body.size() > content_length) {
+                body.resize(content_length);
+            }
 
-        std::istringstream hss(header_block);
-        std::string method;
-        std::string target_url;
-        std::string version;
-        hss >> method >> target_url >> version;
+            std::istringstream hss(header_block);
+            std::string method;
+            std::string target_url;
+            std::string version;
+            hss >> method >> target_url >> version;
 
-        HttpResponse resp = handle_http_request(engine_, method, target_url, body);
+            resp = handle_http_request(engine_, method, target_url, body, api_key);
+        }
 
         std::ostringstream out;
         out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"

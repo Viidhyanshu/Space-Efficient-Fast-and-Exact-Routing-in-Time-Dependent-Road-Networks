@@ -16,7 +16,8 @@ struct HttpResponse {
 HttpResponse handle_http_request(RoutingEngine& engine,
                                  const std::string& method,
                                  const std::string& target_url,
-                                 const std::string& body = "");
+                                 const std::string& body = "",
+                                 const std::string& api_key = "");
 
 // Lightweight POSIX TCP HTTP/1.1 server with CORS enabled.
 class HttpServer {
