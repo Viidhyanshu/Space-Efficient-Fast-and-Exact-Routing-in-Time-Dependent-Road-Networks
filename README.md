@@ -588,7 +588,13 @@ Real OpenStreetMap arterial road networks (`motorway|trunk|primary|secondary|ter
 | Hyderabad | 2,675 | 4,475 | 11,273 | 77.91 | 102.36 | 229.12 | 1.05 | 98.64 % | 0.11 | 0.21 | 1.80× |
 | Kolkata | 2,657 | 4,579 | 11,781 | 81.38 | 140.76 | 258.31 | 1.09 | 97.72 % | 0.13 | 0.21 | 1.54× |
 
-*Note: All 30 Indian capital graphs are available in `backend/data/cities/`. Index size counts 16-byte expansions only (smaller than the 342–467 KB input profiles on all five cities). A larger state/national `.osm.pbf` benchmark (100 K+ nodes) remains on the roadmap.*
+*Note: All 30 Indian capital graphs are available in the `data-v1` GitHub Release (keep `backend/data/bengaluru_central.graph` in-repo for quick starts). Download and extract them with:*
+
+```bash
+curl -L https://github.com/Viidhyanshu/Space-Efficient-Fast-and-Exact-Routing-in-Time-Dependent-Road-Networks/releases/download/data-v1/india_capital_graphs.tar.gz | tar -xz
+```
+
+*Index size counts 16-byte expansions only (smaller than the 342–467 KB input profiles on all five cities). A larger state/national `.osm.pbf` benchmark (100 K+ nodes) remains on the roadmap.*
 
 ### 11.4 Reference results from the paper
 

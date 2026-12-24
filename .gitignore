@@ -13,5 +13,9 @@ frontend/out/
 # Environment files
 .env*
 
+# Prebuilt city graph datasets (distributed via GitHub Releases data-v1)
+backend/data/cities/*.graph
+india_capital_graphs.tar.gz
+
 *.swp
 *.log
