@@ -18,13 +18,18 @@ FROM ubuntu:24.04 AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libstdc++6 \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -u 10001 -s /usr/sbin/nologin routewise
 
 WORKDIR /app
 COPY --from=builder /app/bin/routing_engine ./bin/routing_engine
 COPY data/bengaluru_central.graph ./data/bengaluru_central.graph
 
+RUN chown -R routewise:routewise /app
+USER routewise
+
 ENV PORT=8080
+ENV BIND_ADDR=127.0.0.1
 ENV GRAPH_PATH=data/bengaluru_central.graph
 
 EXPOSE 8080

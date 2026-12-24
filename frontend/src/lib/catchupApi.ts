@@ -164,7 +164,7 @@ export async function fetchRoute(
 ): Promise<RouteResponse> {
   return getJson<RouteResponse>(
     withGraphId(
-      `/api/route?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&dep=${depSec}&compare=1`,
+      `/api/route?src_lat=${srcLat}&src_lon=${srcLon}&dst_lat=${dstLat}&dst_lon=${dstLon}&dep=${depSec}&compare=0`,
       graphId
     )
   );
