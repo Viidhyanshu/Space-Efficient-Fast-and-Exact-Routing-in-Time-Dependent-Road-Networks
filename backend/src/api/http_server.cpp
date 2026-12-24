@@ -649,7 +649,18 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
             num_workers = std::max<std::size_t>(2, std::min<std::size_t>(64, std::stoull(env)));
         } catch (...) {}
     }
-    constexpr std::size_t MAX_QUEUE_SIZE = 256;
+    std::size_t max_queue_size = 1024;
+    if (const char* env = std::getenv("MAX_QUEUE_SIZE")) {
+        try {
+            max_queue_size = std::max<std::size_t>(64, std::min<std::size_t>(8192, std::stoull(env)));
+        } catch (...) {}
+    }
+    int listen_backlog = 512;
+    if (const char* env = std::getenv("LISTEN_BACKLOG")) {
+        try {
+            listen_backlog = std::max(64, std::min(4096, std::stoi(env)));
+        } catch (...) {}
+    }
 
     GraphStore store(engine_, max_dynamic);
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -672,7 +683,7 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
         ::close(server_fd);
         return false;
     }
-    if (::listen(server_fd, 128) < 0) {
+    if (::listen(server_fd, listen_backlog) < 0) {
         ::close(server_fd);
         return false;
     }
@@ -701,7 +712,9 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
     }
 
     std::cout << "RouteWise CATCHUp server listening on http://" << bind_addr << ":" << port
-              << " (" << num_workers << " workers, max_dynamic=" << max_dynamic << ")\n";
+              << " (" << num_workers << " workers, max_queue=" << max_queue_size
+              << ", backlog=" << listen_backlog
+              << ", max_dynamic=" << max_dynamic << ")\n";
 
     while (true) {
         int client_fd = ::accept(server_fd, nullptr, nullptr);
@@ -710,7 +723,7 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
         bool enqueued = false;
         {
             std::lock_guard<std::mutex> lock(queue_mutex);
-            if (conn_queue.size() < MAX_QUEUE_SIZE) {
+            if (conn_queue.size() < max_queue_size) {
                 conn_queue.push(client_fd);
                 enqueued = true;
             }
