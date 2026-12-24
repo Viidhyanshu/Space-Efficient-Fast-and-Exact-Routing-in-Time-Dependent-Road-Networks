@@ -42,6 +42,7 @@ func main() {
 
 	upstream := proxy.NewClient(cfg.Upstreams, cfg.InternalAPIKey, cfg.AdminAPIKey, cfg.RequestTimeout)
 	sessions := session.NewStore(cfg.SessionTTL, cfg.MaxGraphsPerUser)
+	sessions.SetBackingStore(store)
 	geocoder := geocode.NewService(cfg.PhotonURL, cfg.NominatimURL, store)
 	batcher := traffic.NewBatcher(cfg.TrafficFlushIntv, upstream, store, logger)
 	collector := metrics.NewCollector()
@@ -92,7 +93,7 @@ func main() {
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
 		collector.IncRequest()
 		q := r.URL.Query()
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
+		gid, targetUpstream, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -102,7 +103,7 @@ func main() {
 		} else {
 			q.Del("graph_id")
 		}
-		forwardAndWrite(r.Context(), w, upstream, collector, http.MethodGet, "/api/stats", q, nil, "", false)
+		forwardAndWrite(r.Context(), w, upstream, collector, targetUpstream, http.MethodGet, "/api/stats", q, nil, "", false)
 	})
 
 	mux.Handle("GET /api/route", routeLimiter.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +117,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
+		gid, targetUpstream, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -138,7 +139,7 @@ func main() {
 			return
 		}
 		collector.IncCacheMiss()
-		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/route", q, nil, "", false)
+		resp, err := upstream.ForwardTo(r.Context(), targetUpstream, http.MethodGet, "/api/route", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "routing backend unavailable"})
@@ -159,7 +160,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
+		gid, targetUpstream, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -178,7 +179,7 @@ func main() {
 			return
 		}
 		collector.IncCacheMiss()
-		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/profile", q, nil, "", false)
+		resp, err := upstream.ForwardTo(r.Context(), targetUpstream, http.MethodGet, "/api/profile", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "routing backend unavailable"})
@@ -207,7 +208,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
+		gid, targetUpstream, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -226,7 +227,7 @@ func main() {
 			return
 		}
 		collector.IncCacheMiss()
-		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/interval", q, nil, "", false)
+		resp, err := upstream.ForwardTo(r.Context(), targetUpstream, http.MethodGet, "/api/interval", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "routing backend unavailable"})
@@ -289,7 +290,7 @@ func main() {
 			if json.Unmarshal(resp.Body, &parsed) == nil {
 				if rawID, ok := parsed["graph_id"].(string); ok && rawID != "" {
 					owner := sessionOwner(r, cfg.TrustProxy)
-					if tok, tokErr := sessions.Issue(owner, rawID); tokErr == nil {
+					if tok, tokErr := sessions.IssueWithUpstream(owner, rawID, resp.Upstream); tokErr == nil {
 						parsed["graph_id"] = tok
 						writeJSON(w, http.StatusOK, parsed)
 						return
@@ -360,19 +361,19 @@ func sessionOwner(r *http.Request, trustProxy bool) string {
 	return "ip:" + middleware.ClientIP(r, trustProxy)
 }
 
-func resolveGraphToken(s *session.Store, r *http.Request, token string, trustProxy bool) (string, error) {
+func resolveGraphToken(s *session.Store, r *http.Request, token string, trustProxy bool) (string, string, error) {
 	if token == "" {
-		return "", nil
+		return "", "", nil
 	}
-	return s.Resolve(sessionOwner(r, trustProxy), token)
+	return s.ResolveWithUpstream(sessionOwner(r, trustProxy), token)
 }
 
 func routeCacheKey(version int64, prefix string, q interface{ Encode() string }) string {
 	return fmt.Sprintf("%s:v%d:%s", prefix, version, q.Encode())
 }
 
-func forwardAndWrite(ctx context.Context, w http.ResponseWriter, upstream *proxy.Client, collector *metrics.Collector, method, path string, q map[string][]string, body []byte, contentType string, asAdmin bool) {
-	resp, err := upstream.Forward(ctx, method, path, q, body, contentType, asAdmin)
+func forwardAndWrite(ctx context.Context, w http.ResponseWriter, upstream *proxy.Client, collector *metrics.Collector, targetUpstream, method, path string, q map[string][]string, body []byte, contentType string, asAdmin bool) {
+	resp, err := upstream.ForwardTo(ctx, targetUpstream, method, path, q, body, contentType, asAdmin)
 	if err != nil {
 		collector.IncUpstreamErr()
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "routing backend unavailable"})

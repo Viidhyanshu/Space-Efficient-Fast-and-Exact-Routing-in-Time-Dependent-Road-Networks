@@ -1,11 +1,15 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
+
+	"routewise/gateway/internal/cache"
 )
 
 var (
@@ -17,6 +21,7 @@ var (
 type binding struct {
 	ownerSession    string
 	internalGraphID string
+	upstreamURL     string
 	expiresAt       time.Time
 }
 
@@ -26,6 +31,20 @@ type Store struct {
 	userCounts   map[string]int
 	ttl          time.Duration
 	maxPerClient int
+	backing      cache.Store
+}
+
+type persistedBinding struct {
+	OwnerSession    string    `json:"owner"`
+	InternalGraphID string    `json:"gid"`
+	UpstreamURL     string    `json:"upstream"`
+	ExpiresAt       time.Time `json:"exp"`
+}
+
+func (s *Store) SetBackingStore(store cache.Store) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.backing = store
 }
 
 func NewStore(ttl time.Duration, maxPerClient int) *Store {
@@ -52,6 +71,10 @@ func randomHexToken(bytesLen int) (string, error) {
 }
 
 func (s *Store) Issue(ownerSession, internalGraphID string) (string, error) {
+	return s.IssueWithUpstream(ownerSession, internalGraphID, "")
+}
+
+func (s *Store) IssueWithUpstream(ownerSession, internalGraphID, upstreamURL string) (string, error) {
 	if ownerSession == "" || internalGraphID == "" {
 		return "", ErrForbidden
 	}
@@ -69,36 +92,73 @@ func (s *Store) Issue(ownerSession, internalGraphID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.tokens[token] = binding{
+	b := binding{
 		ownerSession:    ownerSession,
 		internalGraphID: internalGraphID,
+		upstreamURL:     upstreamURL,
 		expiresAt:       now.Add(s.ttl),
 	}
+	s.tokens[token] = b
 	s.userCounts[ownerSession]++
+	backing := s.backing
+	if backing != nil {
+		raw, err := json.Marshal(persistedBinding{
+			OwnerSession:    b.ownerSession,
+			InternalGraphID: b.internalGraphID,
+			UpstreamURL:     b.upstreamURL,
+			ExpiresAt:       b.expiresAt,
+		})
+		if err == nil {
+			backing.Set(context.Background(), "graph_tok:"+token, raw, s.ttl)
+		}
+	}
 	return token, nil
 }
 
 func (s *Store) Resolve(ownerSession, externalToken string) (string, error) {
+	gid, _, err := s.ResolveWithUpstream(ownerSession, externalToken)
+	return gid, err
+}
+
+func (s *Store) ResolveWithUpstream(ownerSession, externalToken string) (string, string, error) {
 	if externalToken == "" {
-		return "", nil // default shared graph
+		return "", "", nil // default shared graph
 	}
 	now := time.Now()
 
 	s.mu.RLock()
 	b, ok := s.tokens[externalToken]
+	backing := s.backing
 	s.mu.RUnlock()
+	if !ok && backing != nil {
+		if raw, found := backing.Get(context.Background(), "graph_tok:"+externalToken); found {
+			var pb persistedBinding
+			if json.Unmarshal(raw, &pb) == nil {
+				b = binding{
+					ownerSession:    pb.OwnerSession,
+					internalGraphID: pb.InternalGraphID,
+					upstreamURL:     pb.UpstreamURL,
+					expiresAt:       pb.ExpiresAt,
+				}
+				ok = true
+				s.mu.Lock()
+				s.tokens[externalToken] = b
+				s.mu.Unlock()
+			}
+		}
+	}
 	if !ok || now.After(b.expiresAt) {
 		if ok {
 			s.mu.Lock()
 			s.purgeExpiredLocked(now)
 			s.mu.Unlock()
 		}
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	}
 	if b.ownerSession != ownerSession {
-		return "", ErrForbidden
+		return "", "", ErrForbidden
 	}
-	return b.internalGraphID, nil
+	return b.internalGraphID, b.upstreamURL, nil
 }
 
 func (s *Store) purgeExpiredLocked(now time.Time) {
