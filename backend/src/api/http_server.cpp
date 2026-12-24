@@ -2,6 +2,7 @@
 #include "utils/network_loader.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <condition_variable>
@@ -11,6 +12,7 @@
 #include <iomanip>
 #include <iostream>
 #include <netinet/in.h>
+#include <poll.h>
 #include <queue>
 #include <sstream>
 #include <stdexcept>
@@ -586,7 +588,7 @@ void send_http_response(int client_fd, const HttpResponse& resp, bool keep_alive
         << "X-Content-Type-Options: nosniff\r\n";
     if (keep_alive) {
         out << "Connection: keep-alive\r\n"
-            << "Keep-Alive: timeout=2, max=100\r\n\r\n";
+            << "Keep-Alive: timeout=1, max=100\r\n\r\n";
     } else {
         out << "Connection: close\r\n\r\n";
     }
@@ -595,7 +597,7 @@ void send_http_response(int client_fd, const HttpResponse& resp, bool keep_alive
     send_all(client_fd, wire.data(), wire.size());
 }
 
-void handle_client_socket(int client_fd, GraphStore& store) {
+void handle_client_socket(int client_fd, GraphStore& store, std::atomic<std::size_t>& queued_count) {
     timeval tv{};
     tv.tv_sec = 2;
     tv.tv_usec = 0;
@@ -611,6 +613,19 @@ void handle_client_socket(int client_fd, GraphStore& store) {
     char buf[8192];
 
     for (int req_idx = 0; req_idx < MAX_KEEPALIVE_REQUESTS; ++req_idx) {
+        if (req_idx > 0 && pending.empty()) {
+            // Never pin a worker thread on an idle keep-alive socket when work is waiting.
+            if (queued_count.load(std::memory_order_relaxed) > 0) {
+                break;
+            }
+            pollfd pfd{};
+            pfd.fd = client_fd;
+            pfd.events = POLLIN;
+            int pr = ::poll(&pfd, 1, 25);
+            if (pr <= 0 || !(pfd.revents & POLLIN)) {
+                break;
+            }
+        }
         std::size_t header_end = std::string::npos;
         while ((header_end = pending.find("\r\n\r\n")) == std::string::npos) {
             ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
@@ -708,6 +723,7 @@ void handle_client_socket(int client_fd, GraphStore& store) {
             hss >> method >> target_url >> version;
 
             keep_alive = (req_idx + 1 < MAX_KEEPALIVE_REQUESTS) &&
+                         (queued_count.load(std::memory_order_relaxed) == 0) &&
                          ((version == "HTTP/1.1" && connection_hdr.find("close") == std::string::npos) ||
                           connection_hdr.find("keep-alive") != std::string::npos);
 
@@ -790,6 +806,7 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
     std::mutex queue_mutex;
     std::condition_variable queue_cv;
     std::queue<int> conn_queue;
+    std::atomic<std::size_t> queued_count{0};
     bool stopping = false;
 
     std::vector<std::thread> workers;
@@ -804,8 +821,9 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
                     if (stopping && conn_queue.empty()) return;
                     fd = conn_queue.front();
                     conn_queue.pop();
+                    queued_count.store(conn_queue.size(), std::memory_order_relaxed);
                 }
-                handle_client_socket(fd, store);
+                handle_client_socket(fd, store, queued_count);
             }
         });
     }
@@ -824,6 +842,7 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
             std::lock_guard<std::mutex> lock(queue_mutex);
             if (conn_queue.size() < max_queue_size) {
                 conn_queue.push(client_fd);
+                queued_count.store(conn_queue.size(), std::memory_order_relaxed);
                 enqueued = true;
             }
         }
