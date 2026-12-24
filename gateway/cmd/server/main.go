@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,6 +49,28 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go batcher.Run(ctx)
+
+	var trafficVersion atomic.Int64
+	refreshTrafficVersion := func(c context.Context) {
+		if raw, ok := store.Get(c, "traffic_version"); ok {
+			if n, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
+				trafficVersion.Store(n)
+			}
+		}
+	}
+	refreshTrafficVersion(ctx)
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				refreshTrafficVersion(ctx)
+			}
+		}
+	}()
 
 	routeLimiter := middleware.NewRateLimiter(30, 60)
 	profileLimiter := middleware.NewRateLimiter(5, 10)
@@ -103,7 +127,7 @@ func main() {
 		// Force compare=0 on production route queries to avoid running baseline Dijkstra.
 		q.Set("compare", "0")
 
-		cacheKey := routeCacheKey(r.Context(), store, "route", q)
+		cacheKey := routeCacheKey(trafficVersion.Load(), "route", q)
 		if cached, ok := store.Get(r.Context(), cacheKey); ok {
 			collector.IncCacheHit()
 			w.Header().Set("Content-Type", "application/json")
@@ -300,12 +324,8 @@ func resolveGraphToken(s *session.Store, r *http.Request, token string) (string,
 	return s.Resolve(sessionOwner(r), token)
 }
 
-func routeCacheKey(ctx context.Context, store cache.Store, prefix string, q interface{ Encode() string }) string {
-	ver := "0"
-	if raw, ok := store.Get(ctx, "traffic_version"); ok {
-		ver = string(raw)
-	}
-	return fmt.Sprintf("%s:v%s:%s", prefix, ver, q.Encode())
+func routeCacheKey(version int64, prefix string, q interface{ Encode() string }) string {
+	return fmt.Sprintf("%s:v%d:%s", prefix, version, q.Encode())
 }
 
 func forwardAndWrite(ctx context.Context, w http.ResponseWriter, upstream *proxy.Client, collector *metrics.Collector, method, path string, q map[string][]string, body []byte, contentType string, asAdmin bool) {
