@@ -1,9 +1,0 @@
-frontend/public/maplibre-gl-worker.mjs linguist-vendored
-*.go linguist-detectable=true
-*.cpp linguist-detectable=true
-*.hpp linguist-detectable=true
-*.ts linguist-detectable=true
-*.tsx linguist-detectable=true
-*.py linguist-detectable=true
-*.js linguist-detectable=true
-*.css linguist-detectable=true
