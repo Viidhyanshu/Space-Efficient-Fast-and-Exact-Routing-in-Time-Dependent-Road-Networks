@@ -1,7 +1,16 @@
+import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY ?? "";
+
+function isAuthorized(provided: string | null): boolean {
+  if (!ADMIN_API_KEY || !provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(ADMIN_API_KEY);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 export async function POST(req: NextRequest) {
   if (!ADMIN_API_KEY) {
@@ -9,6 +18,10 @@ export async function POST(req: NextRequest) {
       { error: "ADMIN_API_KEY not configured on server" },
       { status: 500 }
     );
+  }
+
+  if (!isAuthorized(req.headers.get("x-api-key"))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   let body: string;
