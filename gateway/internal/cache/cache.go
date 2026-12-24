@@ -103,12 +103,20 @@ func (m *MemoryStore) Incr(_ context.Context, key string) int64 {
 	return m.counter[key]
 }
 
-// Minimal stdlib RESP2 Redis client with automatic in-memory fallback on error.
+// Minimal stdlib RESP2 Redis client with connection pooling and in-memory fallback.
+var errRedisNil = errors.New("redis nil")
+
+type pooledConn struct {
+	conn net.Conn
+	br   *bufio.Reader
+}
+
 type RedisStore struct {
 	addr     string
 	password string
 	db       int
 	fallback *MemoryStore
+	pool     chan *pooledConn
 }
 
 func NewRedisStore(addr, password string, db int, fallbackSize int) *RedisStore {
@@ -117,66 +125,112 @@ func NewRedisStore(addr, password string, db int, fallbackSize int) *RedisStore 
 		password: password,
 		db:       db,
 		fallback: NewMemoryStore(fallbackSize),
+		pool:     make(chan *pooledConn, 64),
+	}
+}
+
+func (r *RedisStore) dial(ctx context.Context) (*pooledConn, error) {
+	d := net.Dialer{Timeout: 500 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "tcp", r.addr)
+	if err != nil {
+		return nil, err
+	}
+	pc := &pooledConn{conn: conn, br: bufio.NewReader(conn)}
+	_ = conn.SetDeadline(time.Now().Add(1 * time.Second))
+	if r.password != "" {
+		if _, _, err := writeRESP(pc.conn, pc.br, "AUTH", r.password); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	if r.db > 0 {
+		if _, _, err := writeRESP(pc.conn, pc.br, "SELECT", strconv.Itoa(r.db)); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	return pc, nil
+}
+
+func (r *RedisStore) getConn(ctx context.Context) (*pooledConn, bool, error) {
+	select {
+	case pc := <-r.pool:
+		return pc, true, nil
+	default:
+		pc, err := r.dial(ctx)
+		return pc, false, err
+	}
+}
+
+func (r *RedisStore) putConn(pc *pooledConn, healthy bool) {
+	if !healthy {
+		_ = pc.conn.Close()
+		return
+	}
+	_ = pc.conn.SetDeadline(time.Time{})
+	select {
+	case r.pool <- pc:
+	default:
+		_ = pc.conn.Close()
 	}
 }
 
 func (r *RedisStore) exec(ctx context.Context, args ...string) (string, error) {
-	d := net.Dialer{Timeout: 500 * time.Millisecond}
-	conn, err := d.DialContext(ctx, "tcp", r.addr)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(1 * time.Second))
-
-	br := bufio.NewReader(conn)
-	if r.password != "" {
-		if _, err := writeRESP(conn, br, "AUTH", r.password); err != nil {
+	for attempt := 0; attempt < 2; attempt++ {
+		pc, reused, err := r.getConn(ctx)
+		if err != nil {
+			return "", err
+		}
+		_ = pc.conn.SetDeadline(time.Now().Add(1 * time.Second))
+		res, healthy, err := writeRESP(pc.conn, pc.br, args...)
+		r.putConn(pc, healthy)
+		if err == nil || healthy {
+			return res, err
+		}
+		if !reused {
 			return "", err
 		}
 	}
-	if r.db > 0 {
-		if _, err := writeRESP(conn, br, "SELECT", strconv.Itoa(r.db)); err != nil {
-			return "", err
-		}
-	}
-	return writeRESP(conn, br, args...)
+	return "", errors.New("redis connection retry failed")
 }
 
-func writeRESP(w io.Writer, br *bufio.Reader, args ...string) (string, error) {
+func writeRESP(w io.Writer, br *bufio.Reader, args ...string) (string, bool, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%d\r\n", len(args))
 	for _, a := range args {
 		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(a), a)
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
-		return "", err
+		return "", false, err
 	}
 	line, err := br.ReadString('\n')
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 	if len(line) == 0 {
-		return "", errors.New("empty redis response")
+		return "", false, errors.New("empty redis response")
 	}
 	switch line[0] {
 	case '+', ':':
-		return line[1:], nil
+		return line[1:], true, nil
 	case '-':
-		return "", errors.New(line[1:])
+		return "", true, errors.New(line[1:])
 	case '$':
 		n, err := strconv.Atoi(line[1:])
-		if err != nil || n < 0 {
-			return "", io.EOF
+		if err != nil {
+			return "", false, errors.New("invalid bulk string length")
+		}
+		if n < 0 {
+			return "", true, errRedisNil
 		}
 		buf := make([]byte, n+2)
 		if _, err := io.ReadFull(br, buf); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return string(buf[:n]), nil
+		return string(buf[:n]), true, nil
 	default:
-		return "", errors.New("unsupported redis reply")
+		return "", false, errors.New("unsupported redis reply")
 	}
 }
 
