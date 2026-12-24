@@ -4,18 +4,22 @@
 #include <arpa/inet.h>
 #include <cctype>
 #include <cerrno>
+#include <condition_variable>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <netinet/in.h>
+#include <queue>
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <thread>
 #include <unistd.h>
 #include <unordered_map>
+#include <vector>
 
 namespace catchup {
 
@@ -184,6 +188,7 @@ std::string status_text(int code) {
         case 401: return "Unauthorized";
         case 404: return "Not Found";
         case 413: return "Payload Too Large";
+        case 503: return "Service Unavailable";
         default: return "Internal Server Error";
     }
 }
@@ -348,27 +353,46 @@ HttpResponse handle_http_request(RoutingEngine& engine,
 }
 
 GraphStore::GraphStore(RoutingEngine& default_engine, std::size_t max_dynamic)
-    : default_engine_(default_engine), max_dynamic_(max_dynamic) {}
+    : default_engine_(default_engine),
+      default_mutex_(std::make_shared<std::shared_mutex>()),
+      max_dynamic_(max_dynamic) {}
 
 RoutingEngine* GraphStore::get(const std::string& graph_id) {
-    if (graph_id.empty()) return &default_engine_;
+    return acquire(graph_id).ptr();
+}
+
+EngineHandle GraphStore::acquire(const std::string& graph_id) {
+    if (graph_id.empty()) {
+        return EngineHandle{nullptr, &default_engine_, default_mutex_};
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
     auto it = entries_.find(graph_id);
-    if (it == entries_.end()) return nullptr;
-    lru_.splice(lru_.begin(), lru_, it->second.second);
-    return it->second.first.get();
+    if (it == entries_.end()) {
+        return EngineHandle{};
+    }
+    lru_.splice(lru_.begin(), lru_, it->second.lru_it);
+    return EngineHandle{it->second.engine, nullptr, it->second.rw_mutex};
 }
 
 std::string GraphStore::add(TimeDependentGraph graph) {
+    auto engine = std::make_shared<RoutingEngine>(std::move(graph));
+    auto rw_mutex = std::make_shared<std::shared_mutex>();
+
+    std::lock_guard<std::mutex> lock(mutex_);
     const std::string id = "g" + std::to_string(next_id_++);
-    auto engine = std::make_unique<RoutingEngine>(std::move(graph));
     lru_.push_front(id);
-    entries_.emplace(id, std::make_pair(std::move(engine), lru_.begin()));
+    entries_.emplace(id, Entry{std::move(engine), std::move(rw_mutex), lru_.begin()});
     while (entries_.size() > max_dynamic_ && !lru_.empty()) {
         const std::string victim = lru_.back();
         lru_.pop_back();
         entries_.erase(victim);
     }
     return id;
+}
+
+std::size_t GraphStore::dynamic_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.size();
 }
 
 HttpResponse handle_http_request(GraphStore& store,
@@ -406,8 +430,12 @@ HttpResponse handle_http_request(GraphStore& store,
                                     "{\"error\":\"Empty graph\"}"};
             }
             const std::string gid = store.add(std::move(loaded));
-            RoutingEngine* added = store.get(gid);
-            std::string stats = added->stats_json();
+            EngineHandle added = store.acquire(gid);
+            std::string stats;
+            if (added.valid()) {
+                std::shared_lock<std::shared_mutex> rlock(*added.rw_mutex);
+                stats = added.ptr()->stats_json();
+            }
             if (!stats.empty() && stats.front() == '{') {
                 stats.insert(1, "\"graph_id\":\"" + gid + "\",");
             }
@@ -423,19 +451,171 @@ HttpResponse handle_http_request(GraphStore& store,
     if (it_gid != params.end()) {
         graph_id = it_gid->second;
     }
-    RoutingEngine* target = store.get(graph_id);
-    if (target == nullptr) {
+    EngineHandle handle = store.acquire(graph_id);
+    if (!handle.valid()) {
         return HttpResponse{404, "application/json",
                             "{\"error\":\"Graph not found or expired\"}"};
     }
-    return handle_http_request(*target, method, target_url, body, api_key);
+
+    const bool is_write = (method == "POST");
+    if (is_write) {
+        std::unique_lock<std::shared_mutex> wlock(*handle.rw_mutex);
+        return handle_http_request(*handle.ptr(), method, target_url, body, api_key);
+    }
+    std::shared_lock<std::shared_mutex> rlock(*handle.rw_mutex);
+    return handle_http_request(*handle.ptr(), method, target_url, body, api_key);
 }
 
 HttpServer::HttpServer(RoutingEngine& engine) : engine_(engine) {}
 
+namespace {
+
+void send_http_response(int client_fd, const HttpResponse& resp) {
+    std::ostringstream out;
+    out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"
+        << "Content-Type: " << resp.content_type << "\r\n"
+        << "Content-Length: " << resp.body.size() << "\r\n"
+        << "X-Content-Type-Options: nosniff\r\n"
+        << "Connection: close\r\n\r\n"
+        << resp.body;
+    const std::string wire = out.str();
+    send_all(client_fd, wire.data(), wire.size());
+}
+
+void handle_client_socket(int client_fd, GraphStore& store) {
+    timeval tv{};
+    tv.tv_sec = 10;
+    tv.tv_usec = 0;
+    ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#ifdef SO_NOSIGPIPE
+    int nosig = 1;
+    ::setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#endif
+
+    std::string raw;
+    char buf[8192];
+    std::size_t header_end = std::string::npos;
+    while ((header_end = raw.find("\r\n\r\n")) == std::string::npos) {
+        ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        raw.append(buf, static_cast<std::size_t>(n));
+        if (raw.size() > 65536) break;
+    }
+
+    header_end = raw.find("\r\n\r\n");
+    std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
+    std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
+
+    // Parse Content-Length, X-API-Key, and X-Internal-Key (case-insensitive)
+    std::size_t content_length = 0;
+    bool bad_content_length = false;
+    std::string api_key;
+    std::string internal_key;
+    {
+        std::string lower_hdr = header_block;
+        for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        std::size_t cl_pos = lower_hdr.find("content-length:");
+        if (cl_pos != std::string::npos) {
+            std::size_t val_start = cl_pos + 15;
+            std::size_t val_end = header_block.find("\r\n", val_start);
+            std::string cl_str = (val_end == std::string::npos)
+                                     ? header_block.substr(val_start)
+                                     : header_block.substr(val_start, val_end - val_start);
+            while (!cl_str.empty() && (cl_str.front() == ' ' || cl_str.front() == '\t')) {
+                cl_str.erase(cl_str.begin());
+            }
+            while (!cl_str.empty() && (cl_str.back() == ' ' || cl_str.back() == '\t')) {
+                cl_str.pop_back();
+            }
+            try {
+                if (cl_str.empty() || !std::all_of(cl_str.begin(), cl_str.end(),
+                        [](unsigned char c) { return std::isdigit(c) != 0; })) {
+                    bad_content_length = true;
+                } else {
+                    content_length = static_cast<std::size_t>(std::stoull(cl_str));
+                }
+            } catch (const std::exception&) {
+                bad_content_length = true;
+            }
+        }
+        auto extract_header = [&](const std::string& lower_name) -> std::string {
+            std::size_t pos = lower_hdr.find(lower_name);
+            if (pos == std::string::npos) return "";
+            std::size_t val_start = pos + lower_name.size();
+            while (val_start < header_block.size() &&
+                   (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
+                ++val_start;
+            }
+            std::size_t val_end = header_block.find("\r\n", val_start);
+            return (val_end == std::string::npos)
+                       ? header_block.substr(val_start)
+                       : header_block.substr(val_start, val_end - val_start);
+        };
+        api_key = extract_header("x-api-key:");
+        internal_key = extract_header("x-internal-key:");
+    }
+
+    HttpResponse resp;
+    if (bad_content_length) {
+        resp = HttpResponse{400, "application/json", "{\"error\":\"Invalid Content-Length\"}"};
+    } else if (content_length > MAX_REQUEST_BODY_BYTES) {
+        resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
+    } else {
+        while (body.size() < content_length) {
+            ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            body.append(buf, static_cast<std::size_t>(n));
+            if (body.size() > MAX_REQUEST_BODY_BYTES) break;
+        }
+        if (content_length > 0 && body.size() > content_length) {
+            body.resize(content_length);
+        }
+
+        std::istringstream hss(header_block);
+        std::string method;
+        std::string target_url;
+        std::string version;
+        hss >> method >> target_url >> version;
+
+        std::string path_only = target_url;
+        std::size_t qpos = target_url.find('?');
+        if (qpos != std::string::npos) path_only = target_url.substr(0, qpos);
+
+        if (path_only != "/api/health" && method != "OPTIONS" &&
+            !is_authorized_internal(internal_key)) {
+            resp = HttpResponse{401, "application/json", "{\"error\":\"Unauthorized\"}"};
+        } else {
+            resp = handle_http_request(store, method, target_url, body, api_key);
+        }
+    }
+
+    send_http_response(client_fd, resp);
+    ::close(client_fd);
+}
+
+} // namespace
+
 bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
     std::signal(SIGPIPE, SIG_IGN);
-    GraphStore store(engine_, 16);
+
+    std::size_t max_dynamic = 64;
+    if (const char* env = std::getenv("MAX_DYNAMIC_GRAPHS")) {
+        try {
+            max_dynamic = std::max<std::size_t>(1, std::min<std::size_t>(256, std::stoull(env)));
+        } catch (...) {}
+    }
+
+    std::size_t num_workers = std::max<std::size_t>(
+        4, std::min<std::size_t>(16, std::thread::hardware_concurrency()));
+    if (const char* env = std::getenv("WORKER_THREADS")) {
+        try {
+            num_workers = std::max<std::size_t>(2, std::min<std::size_t>(64, std::stoull(env)));
+        } catch (...) {}
+    }
+    constexpr std::size_t MAX_QUEUE_SIZE = 256;
+
+    GraphStore store(engine_, max_dynamic);
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return false;
 
@@ -461,131 +641,59 @@ bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
         return false;
     }
 
-    std::cout << "RouteWise CATCHUp server listening on http://" << bind_addr << ":" << port << "\n";
+    std::mutex queue_mutex;
+    std::condition_variable queue_cv;
+    std::queue<int> conn_queue;
+    bool stopping = false;
+
+    std::vector<std::thread> workers;
+    workers.reserve(num_workers);
+    for (std::size_t i = 0; i < num_workers; ++i) {
+        workers.emplace_back([&]() {
+            while (true) {
+                int fd = -1;
+                {
+                    std::unique_lock<std::mutex> lock(queue_mutex);
+                    queue_cv.wait(lock, [&]() { return stopping || !conn_queue.empty(); });
+                    if (stopping && conn_queue.empty()) return;
+                    fd = conn_queue.front();
+                    conn_queue.pop();
+                }
+                handle_client_socket(fd, store);
+            }
+        });
+    }
+
+    std::cout << "RouteWise CATCHUp server listening on http://" << bind_addr << ":" << port
+              << " (" << num_workers << " workers, max_dynamic=" << max_dynamic << ")\n";
 
     while (true) {
         int client_fd = ::accept(server_fd, nullptr, nullptr);
         if (client_fd < 0) continue;
 
-        timeval tv{};
-        tv.tv_sec = 10;
-        tv.tv_usec = 0;
-        ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-#ifdef SO_NOSIGPIPE
-        int nosig = 1;
-        ::setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
-#endif
-
-        std::string raw;
-        char buf[8192];
-        std::size_t header_end = std::string::npos;
-        while ((header_end = raw.find("\r\n\r\n")) == std::string::npos) {
-            ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
-            if (n <= 0) break;
-            raw.append(buf, static_cast<std::size_t>(n));
-            if (raw.size() > 65536) break;
-        }
-
-        header_end = raw.find("\r\n\r\n");
-        std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
-        std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
-
-        // Parse Content-Length, X-API-Key, and X-Internal-Key (case-insensitive)
-        std::size_t content_length = 0;
-        bool bad_content_length = false;
-        std::string api_key;
-        std::string internal_key;
+        bool enqueued = false;
         {
-            std::string lower_hdr = header_block;
-            for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            std::size_t cl_pos = lower_hdr.find("content-length:");
-            if (cl_pos != std::string::npos) {
-                std::size_t val_start = cl_pos + 15;
-                std::size_t val_end = header_block.find("\r\n", val_start);
-                std::string cl_str = (val_end == std::string::npos)
-                                         ? header_block.substr(val_start)
-                                         : header_block.substr(val_start, val_end - val_start);
-                while (!cl_str.empty() && (cl_str.front() == ' ' || cl_str.front() == '\t')) {
-                    cl_str.erase(cl_str.begin());
-                }
-                while (!cl_str.empty() && (cl_str.back() == ' ' || cl_str.back() == '\t')) {
-                    cl_str.pop_back();
-                }
-                try {
-                    if (cl_str.empty() || !std::all_of(cl_str.begin(), cl_str.end(),
-                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
-                        bad_content_length = true;
-                    } else {
-                        content_length = static_cast<std::size_t>(std::stoull(cl_str));
-                    }
-                } catch (const std::exception&) {
-                    bad_content_length = true;
-                }
+            std::lock_guard<std::mutex> lock(queue_mutex);
+            if (conn_queue.size() < MAX_QUEUE_SIZE) {
+                conn_queue.push(client_fd);
+                enqueued = true;
             }
-            auto extract_header = [&](const std::string& lower_name) -> std::string {
-                std::size_t pos = lower_hdr.find(lower_name);
-                if (pos == std::string::npos) return "";
-                std::size_t val_start = pos + lower_name.size();
-                while (val_start < header_block.size() &&
-                       (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
-                    ++val_start;
-                }
-                std::size_t val_end = header_block.find("\r\n", val_start);
-                return (val_end == std::string::npos)
-                           ? header_block.substr(val_start)
-                           : header_block.substr(val_start, val_end - val_start);
-            };
-            api_key = extract_header("x-api-key:");
-            internal_key = extract_header("x-internal-key:");
         }
-        HttpResponse resp;
-        if (bad_content_length) {
-            resp = HttpResponse{400, "application/json", "{\"error\":\"Invalid Content-Length\"}"};
-        } else if (content_length > MAX_REQUEST_BODY_BYTES) {
-            resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
+        if (enqueued) {
+            queue_cv.notify_one();
         } else {
-            while (body.size() < content_length) {
-                ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
-                if (n <= 0) break;
-                body.append(buf, static_cast<std::size_t>(n));
-                if (body.size() > MAX_REQUEST_BODY_BYTES) break;
-            }
-            if (content_length > 0 && body.size() > content_length) {
-                body.resize(content_length);
-            }
-
-            std::istringstream hss(header_block);
-            std::string method;
-            std::string target_url;
-            std::string version;
-            hss >> method >> target_url >> version;
-
-            std::string path_only = target_url;
-            std::size_t qpos = target_url.find('?');
-            if (qpos != std::string::npos) path_only = target_url.substr(0, qpos);
-
-            if (path_only != "/api/health" && method != "OPTIONS" &&
-                !is_authorized_internal(internal_key)) {
-                resp = HttpResponse{401, "application/json", "{\"error\":\"Unauthorized\"}"};
-            } else {
-                resp = handle_http_request(store, method, target_url, body, api_key);
-            }
+            send_http_response(client_fd,
+                               HttpResponse{503, "application/json", "{\"error\":\"Server busy\"}"});
+            ::close(client_fd);
         }
-
-        std::ostringstream out;
-        out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"
-            << "Content-Type: " << resp.content_type << "\r\n"
-            << "Content-Length: " << resp.body.size() << "\r\n"
-            << "X-Content-Type-Options: nosniff\r\n"
-            << "Connection: close\r\n\r\n"
-            << resp.body;
-
-        const std::string wire = out.str();
-        send_all(client_fd, wire.data(), wire.size());
-        ::close(client_fd);
     }
 
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex);
+        stopping = true;
+    }
+    queue_cv.notify_all();
+    for (auto& w : workers) w.join();
     ::close(server_fd);
     return true;
 }

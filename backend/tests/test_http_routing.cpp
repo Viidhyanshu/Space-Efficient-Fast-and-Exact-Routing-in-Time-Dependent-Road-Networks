@@ -156,6 +156,34 @@ int main() {
                                          "test-secret");
     assert(r_bad_arc.status_code == 400);
 
+    // 10. Concurrent readers + writers + eviction against thread-safe GraphStore
+    {
+        GraphStore stress_store(engine, 4);
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 6; ++t) {
+            workers.emplace_back([&stress_store, &tiny_a, t]() {
+                for (int i = 0; i < 15; ++i) {
+                    if (t % 3 == 0 && i % 5 == 0) {
+                        auto r = handle_http_request(stress_store, "POST", "/api/graph/load",
+                                                     tiny_a, "test-secret");
+                        assert(r.status_code == 200);
+                    } else if (t % 3 == 1 && i % 7 == 0) {
+                        auto r = handle_http_request(stress_store, "POST", "/api/traffic/update",
+                                                     "{\"arc\":0,\"multiplier\":1.5}", "test-secret");
+                        assert(r.status_code == 200);
+                    } else {
+                        auto r = handle_http_request(
+                            stress_store, "GET",
+                            "/api/route?src=0&dst=35&dep=" + std::to_string(25200 + i * 300) + "&compare=0");
+                        assert(r.status_code == 200);
+                        assert(r.body.find("\"found\":true") != std::string::npos);
+                    }
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+    }
+
     std::cout << "test_http_routing passed!\n";
     return 0;
 }
