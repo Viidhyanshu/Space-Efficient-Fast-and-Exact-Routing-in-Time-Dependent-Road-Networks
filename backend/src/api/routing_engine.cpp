@@ -98,6 +98,33 @@ CustomizationStats RoutingEngine::apply_congestion_multiplier(ArcId arc_id,
         arc_id, TravelTimeProfile(std::move(scaled), graph_.arc(arc_id).profile.period()), true);
 }
 
+CustomizationStats RoutingEngine::apply_congestion_multipliers(
+    const std::vector<std::pair<ArcId, double>>& updates) {
+    for (const auto& [arc_id, multiplier] : updates) {
+        if (arc_id >= graph_.num_arcs()) {
+            throw std::out_of_range("ArcId out of range");
+        }
+        if (multiplier <= 0.0) {
+            throw std::invalid_argument("Congestion multiplier must be > 0");
+        }
+    }
+    if (updates.empty()) {
+        return customization_stats_;
+    }
+    for (const auto& [arc_id, multiplier] : updates) {
+        const auto& old_bps = graph_.arc(arc_id).profile.breakpoints();
+        std::vector<Breakpoint> scaled;
+        scaled.reserve(old_bps.size());
+        for (const auto& bp : old_bps) {
+            scaled.push_back(Breakpoint{bp.departure_time, bp.travel_time * multiplier});
+        }
+        graph_.update_arc_profile(
+            arc_id, TravelTimeProfile(std::move(scaled), graph_.arc(arc_id).profile.period()), true);
+    }
+    customization_stats_ = customize_cch(cch_, graph_, beta_, epsilon_);
+    return customization_stats_;
+}
+
 bool RoutingEngine::covers_coords(double src_lat, double src_lon,
                                   double dst_lat, double dst_lon,
                                   double pad) const {

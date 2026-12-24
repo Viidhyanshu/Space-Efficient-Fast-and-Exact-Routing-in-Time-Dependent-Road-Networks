@@ -10,6 +10,8 @@
 #include "utils/types.hpp"
 #include <cstddef>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace catchup {
 
@@ -46,6 +48,8 @@ public:
     CustomizationStats update_arc_profile(ArcId arc_id, TravelTimeProfile profile,
                                             bool enforce_fifo = false);
     CustomizationStats apply_congestion_multiplier(ArcId arc_id, double multiplier);
+    CustomizationStats apply_congestion_multipliers(
+        const std::vector<std::pair<ArcId, double>>& updates);
 
     // Return true if both coordinates fall within the loaded graph's bounding box (with padding).
     bool covers_coords(double src_lat, double src_lon,
