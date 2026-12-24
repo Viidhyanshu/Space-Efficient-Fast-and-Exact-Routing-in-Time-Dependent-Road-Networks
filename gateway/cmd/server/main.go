@@ -137,6 +137,7 @@ func main() {
 			_, _ = w.Write(cached)
 			return
 		}
+		collector.IncCacheMiss()
 		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/route", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
@@ -176,6 +177,7 @@ func main() {
 			_, _ = w.Write(cached)
 			return
 		}
+		collector.IncCacheMiss()
 		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/profile", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
@@ -223,6 +225,7 @@ func main() {
 			_, _ = w.Write(cached)
 			return
 		}
+		collector.IncCacheMiss()
 		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/interval", q, nil, "", false)
 		if err != nil {
 			collector.IncUpstreamErr()
@@ -304,7 +307,7 @@ func main() {
 
 	handler := middleware.Recover(logger)(
 		middleware.SecurityHeaders(
-			middleware.CORS(cfg.AllowedOrigins)(mux),
+			middleware.CORS(cfg.AllowedOrigins)(collector.Middleware(mux)),
 		),
 	)
 
