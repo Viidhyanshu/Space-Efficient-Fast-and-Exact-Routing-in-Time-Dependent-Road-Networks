@@ -24,6 +24,7 @@ type Config struct {
 	TrafficFlushIntv time.Duration
 	MaxBodyBytes     int64
 	RequestTimeout   time.Duration
+	TrustProxy       bool
 }
 
 func Load() Config {
@@ -44,6 +45,7 @@ func Load() Config {
 		TrafficFlushIntv: time.Duration(getEnvInt("TRAFFIC_FLUSH_SECONDS", 30)) * time.Second,
 		MaxBodyBytes:     int64(getEnvInt("MAX_BODY_BYTES", 10*1024*1024)),
 		RequestTimeout:   time.Duration(getEnvInt("REQUEST_TIMEOUT_SECONDS", 10)) * time.Second,
+		TrustProxy:       strings.EqualFold(getEnv("TRUST_PROXY", "false"), "true"),
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -75,6 +74,8 @@ func main() {
 
 	routeLimiter := middleware.NewRateLimiter(30, 60)
 	profileLimiter := middleware.NewRateLimiter(5, 10)
+	routeLimiter.SetTrustProxy(cfg.TrustProxy)
+	profileLimiter.SetTrustProxy(cfg.TrustProxy)
 	adminAuth := middleware.RequireAdmin(cfg.AdminAPIKey)
 
 	mux := http.NewServeMux()
@@ -91,7 +92,7 @@ func main() {
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
 		collector.IncRequest()
 		q := r.URL.Query()
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"))
+		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -115,7 +116,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"))
+		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -157,7 +158,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"))
+		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -204,7 +205,7 @@ func main() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"))
+		gid, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -284,7 +285,7 @@ func main() {
 			var parsed map[string]any
 			if json.Unmarshal(resp.Body, &parsed) == nil {
 				if rawID, ok := parsed["graph_id"].(string); ok && rawID != "" {
-					owner := sessionOwner(r)
+					owner := sessionOwner(r, cfg.TrustProxy)
 					if tok, tokErr := sessions.Issue(owner, rawID); tokErr == nil {
 						parsed["graph_id"] = tok
 						writeJSON(w, http.StatusOK, parsed)
@@ -349,22 +350,18 @@ func main() {
 	}
 }
 
-func sessionOwner(r *http.Request) string {
+func sessionOwner(r *http.Request, trustProxy bool) string {
 	if tok := r.Header.Get("X-Session-Token"); tok != "" {
 		return "sess:" + tok
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return "ip:" + r.RemoteAddr
-	}
-	return "ip:" + host
+	return "ip:" + middleware.ClientIP(r, trustProxy)
 }
 
-func resolveGraphToken(s *session.Store, r *http.Request, token string) (string, error) {
+func resolveGraphToken(s *session.Store, r *http.Request, token string, trustProxy bool) (string, error) {
 	if token == "" {
 		return "", nil
 	}
-	return s.Resolve(sessionOwner(r), token)
+	return s.Resolve(sessionOwner(r, trustProxy), token)
 }
 
 func routeCacheKey(version int64, prefix string, q interface{ Encode() string }) string {

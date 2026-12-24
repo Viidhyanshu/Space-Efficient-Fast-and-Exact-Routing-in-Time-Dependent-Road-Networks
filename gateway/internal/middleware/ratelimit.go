@@ -3,6 +3,7 @@ package middleware
 import (
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,10 +14,17 @@ type bucket struct {
 }
 
 type RateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*bucket
-	rate    float64 // tokens per second
-	burst   float64
+	mu         sync.Mutex
+	buckets    map[string]*bucket
+	rate       float64 // tokens per second
+	burst      float64
+	trustProxy bool
+}
+
+func (rl *RateLimiter) SetTrustProxy(trust bool) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.trustProxy = trust
 }
 
 func NewRateLimiter(ratePerSec float64, burst int) *RateLimiter {
@@ -68,7 +76,10 @@ func (rl *RateLimiter) Allow(key string) bool {
 
 func (rl *RateLimiter) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := clientKey(r)
+		rl.mu.Lock()
+		tp := rl.trustProxy
+		rl.mu.Unlock()
+		key := clientKey(r, tp)
 		if !rl.Allow(key) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "1")
@@ -80,13 +91,31 @@ func (rl *RateLimiter) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-func clientKey(r *http.Request) string {
-	if tok := r.Header.Get("X-Session-Token"); tok != "" {
-		return "sess:" + tok
+func ClientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
+				if ip := net.ParseIP(first); ip != nil {
+					return ip.String()
+				}
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
+			}
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func clientKey(r *http.Request, trustProxy bool) string {
+	if tok := r.Header.Get("X-Session-Token"); tok != "" {
+		return "sess:" + tok
+	}
+	return ClientIP(r, trustProxy)
 }
