@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -352,7 +353,11 @@ func sessionOwner(r *http.Request) string {
 	if tok := r.Header.Get("X-Session-Token"); tok != "" {
 		return "sess:" + tok
 	}
-	return "ip:" + r.RemoteAddr
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return "ip:" + r.RemoteAddr
+	}
+	return "ip:" + host
 }
 
 func resolveGraphToken(s *session.Store, r *http.Request, token string) (string, error) {
