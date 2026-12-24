@@ -6,12 +6,55 @@ x-routing-engine: &routing-engine-base
     PORT: "8080"
     BIND_ADDR: "0.0.0.0"
     GRAPH_PATH: "data/bengaluru_central.graph"
-    INTERNAL_API_KEY: "${INTERNAL_API_KEY:-change-me-internal-key}"
-    ADMIN_API_KEY: "${ADMIN_API_KEY:-change-me-admin-key}"
+    INTERNAL_API_KEY: "${INTERNAL_API_KEY:?INTERNAL_API_KEY must be set}"
+    ADMIN_API_KEY: "${ADMIN_API_KEY:?ADMIN_API_KEY must be set}"
     WORKER_THREADS: "8"
     MAX_QUEUE_SIZE: "1024"
     LISTEN_BACKLOG: "512"
     MAX_DYNAMIC_GRAPHS: "64"
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 10s
+  cpus: "2.0"
+  mem_limit: "1g"
+  networks:
+    - internal
+  restart: unless-stopped
+
+x-gateway: &gateway-base
+  build:
+    context: ./gateway
+    dockerfile: Dockerfile
+  depends_on:
+    routing-engine-1:
+      condition: service_healthy
+    routing-engine-2:
+      condition: service_healthy
+    routing-engine-3:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  environment:
+    GATEWAY_ADDR: ":8090"
+    METRICS_ADDR: "0.0.0.0:9090"
+    CPP_UPSTREAMS: "http://routing-engine-1:8080,http://routing-engine-2:8080,http://routing-engine-3:8080"
+    REDIS_ADDR: "redis:6379"
+    INTERNAL_API_KEY: "${INTERNAL_API_KEY:?INTERNAL_API_KEY must be set}"
+    ADMIN_API_KEY: "${ADMIN_API_KEY:?ADMIN_API_KEY must be set}"
+    ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:3000}"
+    TRUST_PROXY: "true"
+    TRAFFIC_FLUSH_SECONDS: "30"
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/api/health"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 5s
+  cpus: "1.0"
+  mem_limit: "512m"
   networks:
     - internal
   restart: unless-stopped
@@ -28,36 +71,90 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    cpus: "0.5"
+    mem_limit: "384m"
     networks:
       - internal
     restart: unless-stopped
 
-  gateway:
-    build:
-      context: ./gateway
-      dockerfile: Dockerfile
+  redis-replica:
+    image: redis:7-alpine
+    command: ["redis-server", "--replicaof", "redis", "6379", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "yes", "--appendfsync", "everysec"]
     depends_on:
-      - routing-engine-1
-      - routing-engine-2
-      - routing-engine-3
-      - redis
+      redis:
+        condition: service_healthy
+    volumes:
+      - redis-replica-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    cpus: "0.5"
+    mem_limit: "384m"
+    networks:
+      - internal
+    restart: unless-stopped
+
+  gateway-1:
+    <<: *gateway-base
+
+  gateway-2:
+    <<: *gateway-base
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      gateway-1:
+        condition: service_healthy
+      gateway-2:
+        condition: service_healthy
     environment:
-      GATEWAY_ADDR: ":8090"
-      METRICS_ADDR: "127.0.0.1:9090"
-      CPP_UPSTREAMS: "http://routing-engine-1:8080,http://routing-engine-2:8080,http://routing-engine-3:8080"
-      REDIS_ADDR: "redis:6379"
-      INTERNAL_API_KEY: "${INTERNAL_API_KEY:-change-me-internal-key}"
-      ADMIN_API_KEY: "${ADMIN_API_KEY:-change-me-admin-key}"
-      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:3000}"
-      TRUST_PROXY: "${TRUST_PROXY:-false}"
-      TRAFFIC_FLUSH_SECONDS: "30"
+      DOMAIN: "${DOMAIN:-localhost}"
     ports:
-      - "8090:8090"
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cpus: "0.5"
+    mem_limit: "256m"
     networks:
       - internal
       - public
     restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    depends_on:
+      gateway-1:
+        condition: service_healthy
+      gateway-2:
+        condition: service_healthy
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    cpus: "0.5"
+    mem_limit: "512m"
+    networks:
+      - internal
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  redis-replica-data:
+  caddy-data:
+  caddy-config:
+  prometheus-data:
 
 networks:
   internal:
