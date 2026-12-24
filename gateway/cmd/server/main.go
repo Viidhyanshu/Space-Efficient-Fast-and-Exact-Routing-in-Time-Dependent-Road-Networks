@@ -166,7 +166,26 @@ func main() {
 		} else {
 			q.Del("graph_id")
 		}
-		forwardAndWrite(r.Context(), w, upstream, collector, http.MethodGet, "/api/profile", q, nil, "", false)
+		cacheKey := routeCacheKey(trafficVersion.Load(), "profile", q)
+		if cached, ok := store.Get(r.Context(), cacheKey); ok {
+			collector.IncCacheHit()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(cached)
+			return
+		}
+		resp, err := upstream.Forward(r.Context(), http.MethodGet, "/api/profile", q, nil, "", false)
+		if err != nil {
+			collector.IncUpstreamErr()
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "routing backend unavailable"})
+			return
+		}
+		if resp.StatusCode == http.StatusOK {
+			store.Set(r.Context(), cacheKey, resp.Body, 5*time.Minute)
+		}
+		w.Header().Set("Content-Type", resp.ContentType)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(resp.Body)
 	})))
 
 	mux.Handle("GET /api/interval", profileLimiter.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
