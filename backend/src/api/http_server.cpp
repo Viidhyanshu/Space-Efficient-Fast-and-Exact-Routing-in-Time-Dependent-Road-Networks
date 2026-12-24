@@ -506,21 +506,26 @@ HttpServer::HttpServer(RoutingEngine& engine) : engine_(engine) {}
 
 namespace {
 
-void send_http_response(int client_fd, const HttpResponse& resp) {
+void send_http_response(int client_fd, const HttpResponse& resp, bool keep_alive = false) {
     std::ostringstream out;
     out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"
         << "Content-Type: " << resp.content_type << "\r\n"
         << "Content-Length: " << resp.body.size() << "\r\n"
-        << "X-Content-Type-Options: nosniff\r\n"
-        << "Connection: close\r\n\r\n"
-        << resp.body;
+        << "X-Content-Type-Options: nosniff\r\n";
+    if (keep_alive) {
+        out << "Connection: keep-alive\r\n"
+            << "Keep-Alive: timeout=2, max=100\r\n\r\n";
+    } else {
+        out << "Connection: close\r\n\r\n";
+    }
+    out << resp.body;
     const std::string wire = out.str();
     send_all(client_fd, wire.data(), wire.size());
 }
 
 void handle_client_socket(int client_fd, GraphStore& store) {
     timeval tv{};
-    tv.tv_sec = 10;
+    tv.tv_sec = 2;
     tv.tv_usec = 0;
     ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
@@ -529,104 +534,126 @@ void handle_client_socket(int client_fd, GraphStore& store) {
     ::setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
 #endif
 
-    std::string raw;
+    constexpr int MAX_KEEPALIVE_REQUESTS = 100;
+    std::string pending;
     char buf[8192];
-    std::size_t header_end = std::string::npos;
-    while ((header_end = raw.find("\r\n\r\n")) == std::string::npos) {
-        ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        raw.append(buf, static_cast<std::size_t>(n));
-        if (raw.size() > 65536) break;
-    }
 
-    header_end = raw.find("\r\n\r\n");
-    std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
-    std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
-
-    // Parse Content-Length, X-API-Key, and X-Internal-Key (case-insensitive)
-    std::size_t content_length = 0;
-    bool bad_content_length = false;
-    std::string api_key;
-    std::string internal_key;
-    {
-        std::string lower_hdr = header_block;
-        for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        std::size_t cl_pos = lower_hdr.find("content-length:");
-        if (cl_pos != std::string::npos) {
-            std::size_t val_start = cl_pos + 15;
-            std::size_t val_end = header_block.find("\r\n", val_start);
-            std::string cl_str = (val_end == std::string::npos)
-                                     ? header_block.substr(val_start)
-                                     : header_block.substr(val_start, val_end - val_start);
-            while (!cl_str.empty() && (cl_str.front() == ' ' || cl_str.front() == '\t')) {
-                cl_str.erase(cl_str.begin());
-            }
-            while (!cl_str.empty() && (cl_str.back() == ' ' || cl_str.back() == '\t')) {
-                cl_str.pop_back();
-            }
-            try {
-                if (cl_str.empty() || !std::all_of(cl_str.begin(), cl_str.end(),
-                        [](unsigned char c) { return std::isdigit(c) != 0; })) {
-                    bad_content_length = true;
-                } else {
-                    content_length = static_cast<std::size_t>(std::stoull(cl_str));
-                }
-            } catch (const std::exception&) {
-                bad_content_length = true;
-            }
-        }
-        auto extract_header = [&](const std::string& lower_name) -> std::string {
-            std::size_t pos = lower_hdr.find(lower_name);
-            if (pos == std::string::npos) return "";
-            std::size_t val_start = pos + lower_name.size();
-            while (val_start < header_block.size() &&
-                   (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
-                ++val_start;
-            }
-            std::size_t val_end = header_block.find("\r\n", val_start);
-            return (val_end == std::string::npos)
-                       ? header_block.substr(val_start)
-                       : header_block.substr(val_start, val_end - val_start);
-        };
-        api_key = extract_header("x-api-key:");
-        internal_key = extract_header("x-internal-key:");
-    }
-
-    HttpResponse resp;
-    if (bad_content_length) {
-        resp = HttpResponse{400, "application/json", "{\"error\":\"Invalid Content-Length\"}"};
-    } else if (content_length > MAX_REQUEST_BODY_BYTES) {
-        resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
-    } else {
-        while (body.size() < content_length) {
+    for (int req_idx = 0; req_idx < MAX_KEEPALIVE_REQUESTS; ++req_idx) {
+        std::size_t header_end = std::string::npos;
+        while ((header_end = pending.find("\r\n\r\n")) == std::string::npos) {
             ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
             if (n <= 0) break;
-            body.append(buf, static_cast<std::size_t>(n));
-            if (body.size() > MAX_REQUEST_BODY_BYTES) break;
-        }
-        if (content_length > 0 && body.size() > content_length) {
-            body.resize(content_length);
+            pending.append(buf, static_cast<std::size_t>(n));
+            if (pending.size() > 65536) break;
         }
 
-        std::istringstream hss(header_block);
-        std::string method;
-        std::string target_url;
-        std::string version;
-        hss >> method >> target_url >> version;
+        header_end = pending.find("\r\n\r\n");
+        if (header_end == std::string::npos) {
+            break;
+        }
 
-        std::string path_only = target_url;
-        std::size_t qpos = target_url.find('?');
-        if (qpos != std::string::npos) path_only = target_url.substr(0, qpos);
+        std::string header_block = pending.substr(0, header_end);
+        std::string body = pending.substr(header_end + 4);
+        pending.clear();
 
-        if (path_only != "/api/health" && method != "OPTIONS" &&
-            !is_authorized_internal(internal_key)) {
-            resp = HttpResponse{401, "application/json", "{\"error\":\"Unauthorized\"}"};
+        // Parse Content-Length, Connection, X-API-Key, and X-Internal-Key (case-insensitive)
+        std::size_t content_length = 0;
+        bool bad_content_length = false;
+        std::string api_key;
+        std::string internal_key;
+        std::string connection_hdr;
+        {
+            std::string lower_hdr = header_block;
+            for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            std::size_t cl_pos = lower_hdr.find("content-length:");
+            if (cl_pos != std::string::npos) {
+                std::size_t val_start = cl_pos + 15;
+                std::size_t val_end = header_block.find("\r\n", val_start);
+                std::string cl_str = (val_end == std::string::npos)
+                                         ? header_block.substr(val_start)
+                                         : header_block.substr(val_start, val_end - val_start);
+                while (!cl_str.empty() && (cl_str.front() == ' ' || cl_str.front() == '\t')) {
+                    cl_str.erase(cl_str.begin());
+                }
+                while (!cl_str.empty() && (cl_str.back() == ' ' || cl_str.back() == '\t')) {
+                    cl_str.pop_back();
+                }
+                try {
+                    if (cl_str.empty() || !std::all_of(cl_str.begin(), cl_str.end(),
+                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
+                        bad_content_length = true;
+                    } else {
+                        content_length = static_cast<std::size_t>(std::stoull(cl_str));
+                    }
+                } catch (const std::exception&) {
+                    bad_content_length = true;
+                }
+            }
+            auto extract_header = [&](const std::string& lower_name) -> std::string {
+                std::size_t pos = lower_hdr.find(lower_name);
+                if (pos == std::string::npos) return "";
+                std::size_t val_start = pos + lower_name.size();
+                while (val_start < header_block.size() &&
+                       (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
+                    ++val_start;
+                }
+                std::size_t val_end = header_block.find("\r\n", val_start);
+                return (val_end == std::string::npos)
+                           ? header_block.substr(val_start)
+                           : header_block.substr(val_start, val_end - val_start);
+            };
+            api_key = extract_header("x-api-key:");
+            internal_key = extract_header("x-internal-key:");
+            connection_hdr = extract_header("connection:");
+            for (char& ch : connection_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+
+        HttpResponse resp;
+        bool keep_alive = false;
+        if (bad_content_length) {
+            resp = HttpResponse{400, "application/json", "{\"error\":\"Invalid Content-Length\"}"};
+        } else if (content_length > MAX_REQUEST_BODY_BYTES) {
+            resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
         } else {
-            resp = handle_http_request(store, method, target_url, body, api_key);
-        }
-    }
+            while (body.size() < content_length) {
+                ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+                if (n <= 0) break;
+                body.append(buf, static_cast<std::size_t>(n));
+                if (body.size() > MAX_REQUEST_BODY_BYTES) break;
+            }
+            if (body.size() < content_length) {
+                break;
+            }
+            if (body.size() > content_length) {
+                pending = body.substr(content_length);
+                body.resize(content_length);
+            }
 
-    send_http_response(client_fd, resp);
+            std::istringstream hss(header_block);
+            std::string method;
+            std::string target_url;
+            std::string version;
+            hss >> method >> target_url >> version;
+
+            keep_alive = (req_idx + 1 < MAX_KEEPALIVE_REQUESTS) &&
+                         ((version == "HTTP/1.1" && connection_hdr.find("close") == std::string::npos) ||
+                          connection_hdr.find("keep-alive") != std::string::npos);
+
+            std::string path_only = target_url;
+            std::size_t qpos = target_url.find('?');
+            if (qpos != std::string::npos) path_only = target_url.substr(0, qpos);
+
+            if (path_only != "/api/health" && method != "OPTIONS" &&
+                !is_authorized_internal(internal_key)) {
+                resp = HttpResponse{401, "application/json", "{\"error\":\"Unauthorized\"}"};
+            } else {
+                resp = handle_http_request(store, method, target_url, body, api_key);
+            }
+        }
+
+        send_http_response(client_fd, resp, keep_alive);
+        if (!keep_alive) break;
+    }
     ::close(client_fd);
 }
 
