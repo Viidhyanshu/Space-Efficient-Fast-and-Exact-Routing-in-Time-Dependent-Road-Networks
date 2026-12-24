@@ -229,3 +229,11 @@ func (c *Client) HealthyCount() int {
 	}
 	return count
 }
+
+func (c *Client) UpstreamURLs() []string {
+	out := make([]string, 0, len(c.nodes))
+	for _, n := range c.nodes {
+		out = append(out, n.baseURL)
+	}
+	return out
+}

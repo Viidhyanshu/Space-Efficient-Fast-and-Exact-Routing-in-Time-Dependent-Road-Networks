@@ -89,6 +89,9 @@ func (b *Batcher) Flush(ctx context.Context) {
 	}
 
 	applied := 0
+	urls := b.upstream.UpstreamURLs()
+	failedToRequeue := make([]Update, 0)
+
 	for graphID, items := range grouped {
 		q := url.Values{}
 		if graphID != "" {
@@ -97,24 +100,63 @@ func (b *Batcher) Flush(ctx context.Context) {
 		payload, _ := json.Marshal(map[string]any{
 			"updates": items,
 		})
-		resps, err := b.upstream.ForwardAll(ctx, http.MethodPost, "/api/traffic/batch", q, payload, "application/json", true)
-		if err != nil {
-			b.logger.Warn("traffic batch flush had upstream error", "graph_id", graphID, "count", len(items), "error", err)
-		}
-		ok := false
-		for _, resp := range resps {
-			if resp.StatusCode < 400 {
-				ok = true
-			} else {
-				b.logger.Warn("traffic batch rejected", "upstream", resp.Upstream, "graph_id", graphID, "status", resp.StatusCode)
+
+		succeeded := 0
+		for _, targetURL := range urls {
+			if b.sendWithRetry(ctx, targetURL, q, payload, graphID) {
+				succeeded++
 			}
 		}
-		if ok {
+		if succeeded > 0 {
 			applied += len(items)
+		} else {
+			for _, it := range items {
+				failedToRequeue = append(failedToRequeue, Update{
+					Arc:        it.Arc,
+					Multiplier: it.Multiplier,
+					GraphID:    graphID,
+				})
+			}
 		}
 	}
+
+	if len(failedToRequeue) > 0 {
+		b.mu.Lock()
+		for _, u := range failedToRequeue {
+			k := updateKey{graphID: u.GraphID, arc: u.Arc}
+			if _, exists := b.pending[k]; !exists {
+				b.pending[k] = u.Multiplier
+			}
+		}
+		b.mu.Unlock()
+	}
+
 	if applied > 0 && b.cache != nil {
 		ver := b.cache.Incr(ctx, "traffic_version")
 		b.logger.Info("traffic batch flushed", "applied", applied, "traffic_version", ver)
 	}
+}
+
+func (b *Batcher) sendWithRetry(ctx context.Context, targetURL string, q url.Values, payload []byte, graphID string) bool {
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		resp, err := b.upstream.ForwardTo(ctx, targetURL, http.MethodPost, "/api/traffic/batch", q, payload, "application/json", true)
+		if err == nil && resp.StatusCode < 400 {
+			return true
+		}
+		if resp != nil && resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			b.logger.Warn("traffic batch rejected", "upstream", targetURL, "graph_id", graphID, "status", resp.StatusCode)
+			return false
+		}
+		if attempt+1 < maxAttempts {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+			}
+		} else {
+			b.logger.Warn("traffic batch failed after retries", "upstream", targetURL, "graph_id", graphID, "error", err)
+		}
+	}
+	return false
 }

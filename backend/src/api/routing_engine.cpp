@@ -125,6 +125,14 @@ CustomizationStats RoutingEngine::apply_congestion_multipliers(
     return customization_stats_;
 }
 
+void RoutingEngine::swap_customized(TimeDependentGraph new_graph,
+                                    CCHGraph new_cch,
+                                    CustomizationStats new_stats) {
+    graph_ = std::move(new_graph);
+    cch_ = std::move(new_cch);
+    customization_stats_ = new_stats;
+}
+
 bool RoutingEngine::covers_coords(double src_lat, double src_lon,
                                   double dst_lat, double dst_lon,
                                   double pad) const {

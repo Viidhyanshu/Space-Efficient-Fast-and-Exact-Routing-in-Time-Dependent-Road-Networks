@@ -50,6 +50,11 @@ public:
     CustomizationStats apply_congestion_multiplier(ArcId arc_id, double multiplier);
     CustomizationStats apply_congestion_multipliers(
         const std::vector<std::pair<ArcId, double>>& updates);
+    void swap_customized(TimeDependentGraph new_graph,
+                         CCHGraph new_cch,
+                         CustomizationStats new_stats);
+    std::size_t beta() const { return beta_; }
+    Duration epsilon() const { return epsilon_; }
 
     // Return true if both coordinates fall within the loaded graph's bounding box (with padding).
     bool covers_coords(double src_lat, double src_lon,

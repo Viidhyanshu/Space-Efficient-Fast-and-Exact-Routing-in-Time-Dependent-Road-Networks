@@ -494,6 +494,78 @@ HttpResponse handle_http_request(GraphStore& store,
     }
 
     const bool is_write = (method == "POST");
+    if (is_write && path == "/api/traffic/batch") {
+        if (!is_authorized_admin(api_key)) {
+            return HttpResponse{401, "application/json",
+                                "{\"error\":\"Unauthorized\"}"};
+        }
+        try {
+            std::vector<std::pair<ArcId, double>> updates;
+            std::size_t arr_pos = body.find('[');
+            std::size_t pos = (arr_pos == std::string::npos) ? 0 : arr_pos + 1;
+            while (pos < body.size()) {
+                std::size_t obj_start = body.find('{', pos);
+                if (obj_start == std::string::npos) break;
+                std::size_t obj_end = body.find('}', obj_start + 1);
+                if (obj_end == std::string::npos) {
+                    return HttpResponse{400, "application/json",
+                                        "{\"error\":\"Malformed JSON object in batch\"}"};
+                }
+                const std::string obj = body.substr(obj_start, obj_end - obj_start + 1);
+                double arc_val = -1.0;
+                double mult_val = -1.0;
+                extract_json_number(obj, "arc", arc_val);
+                extract_json_number(obj, "multiplier", mult_val);
+                if (arc_val < 0.0 || mult_val <= 0.0) {
+                    return HttpResponse{400, "application/json",
+                                        "{\"error\":\"Invalid arc or multiplier in batch\"}"};
+                }
+                updates.emplace_back(static_cast<ArcId>(arc_val), mult_val);
+                pos = obj_end + 1;
+            }
+            if (updates.empty()) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Empty batch updates\"}"};
+            }
+
+            // Snapshot graph & CCH under shared lock so reads continue during customize_cch.
+            TimeDependentGraph g_copy;
+            CCHGraph c_copy;
+            std::size_t beta = 0;
+            Duration epsilon = 0.0;
+            {
+                std::shared_lock<std::shared_mutex> rlock(*handle.rw_mutex);
+                g_copy = handle.ptr()->graph();
+                c_copy = handle.ptr()->cch();
+                beta = handle.ptr()->beta();
+                epsilon = handle.ptr()->epsilon();
+            }
+            for (const auto& [arc_id, mult] : updates) {
+                if (arc_id >= g_copy.num_arcs()) {
+                    throw std::out_of_range("ArcId out of range");
+                }
+                const auto& old_bps = g_copy.arc(arc_id).profile.breakpoints();
+                std::vector<Breakpoint> scaled;
+                scaled.reserve(old_bps.size());
+                for (const auto& bp : old_bps) {
+                    scaled.push_back(Breakpoint{bp.departure_time, bp.travel_time * mult});
+                }
+                g_copy.update_arc_profile(
+                    arc_id, TravelTimeProfile(std::move(scaled), g_copy.arc(arc_id).profile.period()), true);
+            }
+            CustomizationStats stats = customize_cch(c_copy, g_copy, beta, epsilon);
+            std::string json_stats;
+            {
+                std::unique_lock<std::shared_mutex> wlock(*handle.rw_mutex);
+                handle.ptr()->swap_customized(std::move(g_copy), std::move(c_copy), stats);
+                json_stats = handle.ptr()->stats_json();
+            }
+            return HttpResponse{200, "application/json", json_stats};
+        } catch (const std::exception& ex) {
+            return HttpResponse{400, "application/json",
+                                "{\"error\":\"" + escape_json(ex.what()) + "\"}"};
+        }
+    }
     if (is_write) {
         std::unique_lock<std::shared_mutex> wlock(*handle.rw_mutex);
         return handle_http_request(*handle.ptr(), method, target_url, body, api_key);
