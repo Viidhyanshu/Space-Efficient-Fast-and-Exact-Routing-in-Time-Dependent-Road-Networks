@@ -61,8 +61,9 @@ class HttpServer {
 public:
     explicit HttpServer(RoutingEngine& engine);
 
-    // Blocking accept loop on 0.0.0.0:port. Returns false on socket bind/listen failure.
-    bool serve(uint16_t port);
+    // Blocking accept loop on bind_addr:port (defaults to 127.0.0.1).
+    // Returns false on socket bind/listen failure.
+    bool serve(uint16_t port, const std::string& bind_addr = "127.0.0.1");
 
 private:
     RoutingEngine& engine_;

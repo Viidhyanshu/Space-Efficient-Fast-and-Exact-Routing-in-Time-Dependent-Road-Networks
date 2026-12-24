@@ -56,9 +56,14 @@ int main(int argc, char** argv) {
     RoutingEngine engine(std::move(graph));
     std::cout << "CATCHUp RoutingEngine ready: " << engine.stats_json() << "\n";
 
+    const char* bind_env = std::getenv("BIND_ADDR");
+    std::string bind_addr = (bind_env != nullptr && bind_env[0] != '\0')
+                                ? std::string(bind_env)
+                                : std::string("127.0.0.1");
+
     HttpServer server(engine);
-    if (!server.serve(port)) {
-        std::cerr << "Failed to bind HTTP server on port " << port << "\n";
+    if (!server.serve(port, bind_addr)) {
+        std::cerr << "Failed to bind HTTP server on " << bind_addr << ":" << port << "\n";
         return 1;
     }
     return 0;

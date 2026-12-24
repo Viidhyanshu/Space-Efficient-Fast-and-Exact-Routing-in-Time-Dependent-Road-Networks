@@ -145,6 +145,17 @@ int main() {
     assert(handle_http_request(store, "GET", "/api/stats?graph_id=g2").status_code == 404);
     assert(handle_http_request(store, "GET", "/api/stats?graph_id=g3").status_code == 200);
 
+    // 9. Hardening: reject out-of-bounds graph counts and invalid arc endpoints
+    auto r_bad_size = handle_http_request(store, "POST", "/api/graph/load",
+                                          "999999999 0\n", "test-secret");
+    assert(r_bad_size.status_code == 400);
+    assert(r_bad_size.body.find("exceeds maximum") != std::string::npos);
+
+    auto r_bad_arc = handle_http_request(store, "POST", "/api/graph/load",
+                                         "2 1\n0 12.97 77.59\n1 12.98 77.60\n0 9 2 0 100 43200 100\n",
+                                         "test-secret");
+    assert(r_bad_arc.status_code == 400);
+
     std::cout << "test_http_routing passed!\n";
     return 0;
 }

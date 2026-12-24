@@ -121,10 +121,17 @@ TimeDependentGraph generate_city_grid(int rows,
 }
 
 TimeDependentGraph load_graph_from_stream(std::istream& in) {
+    constexpr std::size_t MAX_GRAPH_NODES = 200000;
+    constexpr std::size_t MAX_GRAPH_ARCS = 1000000;
+    constexpr std::size_t MAX_ARC_BREAKPOINTS = 10000;
+
     std::size_t n = 0;
     std::size_t m = 0;
     if (!(in >> n >> m)) {
         throw std::runtime_error("Failed to read node/arc counts from stream");
+    }
+    if (n > MAX_GRAPH_NODES || m > MAX_GRAPH_ARCS) {
+        throw std::runtime_error("Graph size exceeds maximum allowed bounds");
     }
 
     std::vector<NodeLocation> locs(n);
@@ -137,6 +144,10 @@ TimeDependentGraph load_graph_from_stream(std::istream& in) {
         }
         if (id >= n) {
             throw std::runtime_error("Node ID out of range in graph stream");
+        }
+        if (!std::isfinite(lat) || !std::isfinite(lon) ||
+            lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+            throw std::runtime_error("Invalid node coordinates in graph stream");
         }
         locs[id] = NodeLocation{lat, lon};
     }
@@ -153,6 +164,12 @@ TimeDependentGraph load_graph_from_stream(std::istream& in) {
         if (!(in >> u >> v >> k) || k == 0) {
             throw std::runtime_error("Failed to read arc header");
         }
+        if (u >= n || v >= n) {
+            throw std::runtime_error("Arc endpoint node ID out of range");
+        }
+        if (k > MAX_ARC_BREAKPOINTS) {
+            throw std::runtime_error("Arc breakpoint count exceeds maximum allowed bounds");
+        }
         std::vector<Breakpoint> bps;
         bps.reserve(k);
         for (std::size_t b = 0; b < k; ++b) {
@@ -160,6 +177,9 @@ TimeDependentGraph load_graph_from_stream(std::istream& in) {
             Duration d = 0.0;
             if (!(in >> t >> d)) {
                 throw std::runtime_error("Failed to read arc breakpoint");
+            }
+            if (!std::isfinite(t) || !std::isfinite(d) || d <= 0.0) {
+                throw std::runtime_error("Invalid arc breakpoint value");
             }
             bps.push_back(Breakpoint{t, d});
         }

@@ -1,7 +1,10 @@
 #include "api/http_server.hpp"
 #include "utils/network_loader.hpp"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cctype>
+#include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
@@ -10,12 +13,93 @@
 #include <sstream>
 #include <stdexcept>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <unordered_map>
 
 namespace catchup {
 
 namespace {
+
+std::string url_decode(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '+') {
+            out.push_back(' ');
+        } else if (input[i] == '%' && i + 2 < input.size()) {
+            auto hex_val = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+                if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+                return -1;
+            };
+            int hi = hex_val(input[i + 1]);
+            int lo = hex_val(input[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+            } else {
+                out.push_back(input[i]);
+            }
+        } else {
+            out.push_back(input[i]);
+        }
+    }
+    return out;
+}
+
+std::string escape_json(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    std::ostringstream oss;
+                    oss << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(c);
+                    out += oss.str();
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+        }
+    }
+    return out;
+}
+
+bool constant_time_equal(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    volatile unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        diff = static_cast<unsigned char>(diff | (static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i])));
+    }
+    return diff == 0;
+}
+
+bool send_all(int fd, const char* data, std::size_t len) {
+    std::size_t sent = 0;
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags |= MSG_NOSIGNAL;
+#endif
+    while (sent < len) {
+        ssize_t n = ::send(fd, data + sent, len - sent, flags);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        sent += static_cast<std::size_t>(n);
+    }
+    return true;
+}
 
 std::unordered_map<std::string, std::string> parse_query_params(const std::string& query) {
     std::unordered_map<std::string, std::string> params;
@@ -27,7 +111,7 @@ std::unordered_map<std::string, std::string> parse_query_params(const std::strin
                                : query.substr(pos, amp - pos);
         std::size_t eq = pair.find('=');
         if (eq != std::string::npos) {
-            params[pair.substr(0, eq)] = pair.substr(eq + 1);
+            params[url_decode(pair.substr(0, eq))] = url_decode(pair.substr(eq + 1));
         }
         if (amp == std::string::npos) break;
         pos = amp + 1;
@@ -81,7 +165,15 @@ bool is_authorized_admin(const std::string& api_key) {
     if (expected == nullptr || expected[0] == '\0') {
         return false;
     }
-    return api_key == expected;
+    return constant_time_equal(api_key, std::string(expected));
+}
+
+bool is_authorized_internal(const std::string& internal_key) {
+    const char* expected = std::getenv("INTERNAL_API_KEY");
+    if (expected == nullptr || expected[0] == '\0') {
+        return true; // Optional in local dev; enforced whenever INTERNAL_API_KEY is set.
+    }
+    return constant_time_equal(internal_key, std::string(expected));
 }
 
 std::string status_text(int code) {
@@ -249,7 +341,7 @@ HttpResponse handle_http_request(RoutingEngine& engine,
         }
     } catch (const std::exception& ex) {
         return HttpResponse{400, "application/json",
-                            std::string("{\"error\":\"") + ex.what() + "\"}"};
+                            "{\"error\":\"" + escape_json(ex.what()) + "\"}"};
     }
 
     return HttpResponse{404, "application/json", "{\"error\":\"Not found\"}"};
@@ -322,7 +414,7 @@ HttpResponse handle_http_request(GraphStore& store,
             return HttpResponse{200, "application/json", stats};
         } catch (const std::exception& ex) {
             return HttpResponse{400, "application/json",
-                                std::string("{\"error\":\"") + ex.what() + "\"}"};
+                                "{\"error\":\"" + escape_json(ex.what()) + "\"}"};
         }
     }
 
@@ -341,7 +433,8 @@ HttpResponse handle_http_request(GraphStore& store,
 
 HttpServer::HttpServer(RoutingEngine& engine) : engine_(engine) {}
 
-bool HttpServer::serve(uint16_t port) {
+bool HttpServer::serve(uint16_t port, const std::string& bind_addr) {
+    std::signal(SIGPIPE, SIG_IGN);
     GraphStore store(engine_, 16);
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return false;
@@ -351,23 +444,38 @@ bool HttpServer::serve(uint16_t port) {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
     addr.sin_port = htons(port);
+    if (bind_addr == "0.0.0.0") {
+        addr.sin_addr.s_addr = INADDR_ANY;
+    } else if (::inet_pton(AF_INET, bind_addr.c_str(), &addr.sin_addr) != 1) {
+        ::close(server_fd);
+        return false;
+    }
 
     if (::bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
         ::close(server_fd);
         return false;
     }
-    if (::listen(server_fd, 64) < 0) {
+    if (::listen(server_fd, 128) < 0) {
         ::close(server_fd);
         return false;
     }
 
-    std::cout << "RouteWise CATCHUp server listening on http://localhost:" << port << "\n";
+    std::cout << "RouteWise CATCHUp server listening on http://" << bind_addr << ":" << port << "\n";
 
     while (true) {
         int client_fd = ::accept(server_fd, nullptr, nullptr);
         if (client_fd < 0) continue;
+
+        timeval tv{};
+        tv.tv_sec = 10;
+        tv.tv_usec = 0;
+        ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#ifdef SO_NOSIGPIPE
+        int nosig = 1;
+        ::setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#endif
 
         std::string raw;
         char buf[8192];
@@ -383,32 +491,58 @@ bool HttpServer::serve(uint16_t port) {
         std::string header_block = (header_end == std::string::npos) ? raw : raw.substr(0, header_end);
         std::string body = (header_end == std::string::npos) ? "" : raw.substr(header_end + 4);
 
-        // Parse Content-Length and X-API-Key (case-insensitive)
+        // Parse Content-Length, X-API-Key, and X-Internal-Key (case-insensitive)
         std::size_t content_length = 0;
+        bool bad_content_length = false;
         std::string api_key;
+        std::string internal_key;
         {
             std::string lower_hdr = header_block;
             for (char& ch : lower_hdr) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             std::size_t cl_pos = lower_hdr.find("content-length:");
             if (cl_pos != std::string::npos) {
-                content_length = static_cast<std::size_t>(
-                    std::stoull(lower_hdr.substr(cl_pos + 15)));
+                std::size_t val_start = cl_pos + 15;
+                std::size_t val_end = header_block.find("\r\n", val_start);
+                std::string cl_str = (val_end == std::string::npos)
+                                         ? header_block.substr(val_start)
+                                         : header_block.substr(val_start, val_end - val_start);
+                while (!cl_str.empty() && (cl_str.front() == ' ' || cl_str.front() == '\t')) {
+                    cl_str.erase(cl_str.begin());
+                }
+                while (!cl_str.empty() && (cl_str.back() == ' ' || cl_str.back() == '\t')) {
+                    cl_str.pop_back();
+                }
+                try {
+                    if (cl_str.empty() || !std::all_of(cl_str.begin(), cl_str.end(),
+                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
+                        bad_content_length = true;
+                    } else {
+                        content_length = static_cast<std::size_t>(std::stoull(cl_str));
+                    }
+                } catch (const std::exception&) {
+                    bad_content_length = true;
+                }
             }
-            std::size_t key_pos = lower_hdr.find("x-api-key:");
-            if (key_pos != std::string::npos) {
-                std::size_t val_start = key_pos + 10;
+            auto extract_header = [&](const std::string& lower_name) -> std::string {
+                std::size_t pos = lower_hdr.find(lower_name);
+                if (pos == std::string::npos) return "";
+                std::size_t val_start = pos + lower_name.size();
                 while (val_start < header_block.size() &&
                        (header_block[val_start] == ' ' || header_block[val_start] == '\t')) {
                     ++val_start;
                 }
                 std::size_t val_end = header_block.find("\r\n", val_start);
-                api_key = (val_end == std::string::npos)
-                              ? header_block.substr(val_start)
-                              : header_block.substr(val_start, val_end - val_start);
-            }
+                return (val_end == std::string::npos)
+                           ? header_block.substr(val_start)
+                           : header_block.substr(val_start, val_end - val_start);
+            };
+            api_key = extract_header("x-api-key:");
+            internal_key = extract_header("x-internal-key:");
         }
         HttpResponse resp;
-        if (content_length > MAX_REQUEST_BODY_BYTES) {
+        if (bad_content_length) {
+            resp = HttpResponse{400, "application/json", "{\"error\":\"Invalid Content-Length\"}"};
+        } else if (content_length > MAX_REQUEST_BODY_BYTES) {
             resp = HttpResponse{413, "application/json", "{\"error\":\"Payload too large\"}"};
         } else {
             while (body.size() < content_length) {
@@ -427,21 +561,28 @@ bool HttpServer::serve(uint16_t port) {
             std::string version;
             hss >> method >> target_url >> version;
 
-            resp = handle_http_request(store, method, target_url, body, api_key);
+            std::string path_only = target_url;
+            std::size_t qpos = target_url.find('?');
+            if (qpos != std::string::npos) path_only = target_url.substr(0, qpos);
+
+            if (path_only != "/api/health" && method != "OPTIONS" &&
+                !is_authorized_internal(internal_key)) {
+                resp = HttpResponse{401, "application/json", "{\"error\":\"Unauthorized\"}"};
+            } else {
+                resp = handle_http_request(store, method, target_url, body, api_key);
+            }
         }
 
         std::ostringstream out;
         out << "HTTP/1.1 " << resp.status_code << " " << status_text(resp.status_code) << "\r\n"
             << "Content-Type: " << resp.content_type << "\r\n"
             << "Content-Length: " << resp.body.size() << "\r\n"
-            << "Access-Control-Allow-Origin: *\r\n"
-            << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-            << "Access-Control-Allow-Headers: Content-Type\r\n"
+            << "X-Content-Type-Options: nosniff\r\n"
             << "Connection: close\r\n\r\n"
             << resp.body;
 
         const std::string wire = out.str();
-        ::send(client_fd, wire.data(), wire.size(), 0);
+        send_all(client_fd, wire.data(), wire.size());
         ::close(client_fd);
     }
 
