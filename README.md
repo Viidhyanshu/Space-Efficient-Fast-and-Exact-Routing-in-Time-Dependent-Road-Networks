@@ -159,10 +159,11 @@ flowchart TB
 
 | Layer | Technology |
 | --- | --- |
-| Routing engine | C++20, no third-party runtime dependencies, `std::thread` for parallel customization |
-| HTTP API | Custom lightweight HTTP server in C++ (`http_server.cpp`) |
+| API gateway | Go 1.22+ (`net/http`, zero external deps): rate limiting, security headers, CORS allowlist, 128-bit session-bound `graph_id` tokens, Redis/LRU cache, traffic batching, `/metrics` |
+| Routing engine | C++20, no third-party runtime dependencies, thread-safe `GraphStore`, bounded worker pool, `std::thread` for parallel customization |
+| Cache (optional) | Redis 7 (`allkeys-lru`) with automatic bounded in-memory LRU fallback |
 | Frontend | Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, MapLibre GL JS |
-| Build / test | `make`, plain C++ `assert` tests (one executable per module) |
+| Build / test | `make`, `go test -race`, `docker compose`, `k6` load test |
 
 ---
 
@@ -394,21 +395,41 @@ classDiagram
 
 ## 7. Quick start
 
-**Requirements:** a C++20 compiler (clang++ or g++), `make`; Node.js 20+ for the frontend.
+**Requirements:** a C++20 compiler (clang++ or g++), `make`; Go 1.22+ for the API gateway; Node.js 20+ for the frontend.
 
 ```bash
-# 1. Build and test the backend
+# 1. Build and test the C++ routing engine
 cd backend
 make all
 make test            # runs all 24 test executables
 
-# 2. Start the server on a synthetic 12x12 city grid
+# 2. Start the C++ engine on localhost (private worker)
+export INTERNAL_API_KEY="dev-internal"
+export ADMIN_API_KEY="dev-admin"
 ./bin/routing_engine --port 8080 --grid 12 12
 
-# 3. Start the frontend (new terminal)
+# 3. Test and start the Go API gateway (new terminal)
+cd gateway
+go test -race ./...
+INTERNAL_API_KEY="dev-internal" ADMIN_API_KEY="dev-admin" \
+  CPP_UPSTREAMS="http://127.0.0.1:8080" go run ./cmd/server   # :8090
+
+# 4. Start the frontend pointing to the Go gateway (new terminal)
 cd frontend
 npm install
-npm run dev          # http://localhost:3000
+NEXT_PUBLIC_API_URL=http://localhost:8090 npm run dev          # :3000
+```
+
+**Docker Compose (recommended for multi-user deployment):**
+
+```bash
+docker compose up --build      # exposes gateway on :8090; C++ engine & Redis stay on internal network
+```
+
+**Load test (1,000 concurrent users):**
+
+```bash
+k6 run -e GATEWAY_URL=http://localhost:8090 loadtest/k6_1k_users.js
 ```
 
 If `clang++` is not available, override the compiler: `make CXX=g++ all test`.
@@ -613,7 +634,14 @@ Other limitations:
 ```text
 .
 ├── README.md
+├── docker-compose.yml              gateway + private C++ engine + Redis
+├── loadtest/k6_1k_users.js         1,000-user k6 load test
 ├── docs/img/                       charts and screenshots used in this README
+├── gateway/                        Go API gateway (stdlib net/http, zero external deps)
+│   ├── Dockerfile
+│   ├── go.mod
+│   ├── cmd/server/main.go          HTTP entrypoint, routing, graceful shutdown
+│   └── internal/                   config, proxy, middleware, session, cache, geocode, traffic, metrics
 ├── backend/
 │   ├── Makefile
 │   ├── include/                    public headers
