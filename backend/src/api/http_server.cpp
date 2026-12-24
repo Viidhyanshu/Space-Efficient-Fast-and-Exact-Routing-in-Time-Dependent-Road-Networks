@@ -344,6 +344,42 @@ HttpResponse handle_http_request(RoutingEngine& engine,
             engine.apply_congestion_multiplier(static_cast<ArcId>(arc_val), mult_val);
             return HttpResponse{200, "application/json", engine.stats_json()};
         }
+
+        if (method == "POST" && path == "/api/traffic/batch") {
+            if (!is_authorized_admin(api_key)) {
+                return HttpResponse{401, "application/json",
+                                    "{\"error\":\"Unauthorized\"}"};
+            }
+            std::vector<std::pair<ArcId, double>> updates;
+            std::size_t arr_pos = body.find('[');
+            std::size_t pos = (arr_pos == std::string::npos) ? 0 : arr_pos + 1;
+            while (pos < body.size()) {
+                std::size_t obj_start = body.find('{', pos);
+                if (obj_start == std::string::npos) break;
+                std::size_t obj_end = body.find('}', obj_start + 1);
+                if (obj_end == std::string::npos) {
+                    return HttpResponse{400, "application/json",
+                                        "{\"error\":\"Malformed JSON object in batch\"}"};
+                }
+                const std::string obj = body.substr(obj_start, obj_end - obj_start + 1);
+                double arc_val = -1.0;
+                double mult_val = -1.0;
+                extract_json_number(obj, "arc", arc_val);
+                extract_json_number(obj, "multiplier", mult_val);
+                if (arc_val < 0.0 || mult_val <= 0.0) {
+                    return HttpResponse{400, "application/json",
+                                        "{\"error\":\"Invalid arc or multiplier in batch\"}"};
+                }
+                updates.emplace_back(static_cast<ArcId>(arc_val), mult_val);
+                pos = obj_end + 1;
+            }
+            if (updates.empty()) {
+                return HttpResponse{400, "application/json",
+                                    "{\"error\":\"Empty batch updates\"}"};
+            }
+            engine.apply_congestion_multipliers(updates);
+            return HttpResponse{200, "application/json", engine.stats_json()};
+        }
     } catch (const std::exception& ex) {
         return HttpResponse{400, "application/json",
                             "{\"error\":\"" + escape_json(ex.what()) + "\"}"};
