@@ -79,22 +79,39 @@ func (b *Batcher) Flush(ctx context.Context) {
 	b.pending = make(map[updateKey]float64)
 	b.mu.Unlock()
 
-	applied := 0
+	type item struct {
+		Arc        int     `json:"arc"`
+		Multiplier float64 `json:"multiplier"`
+	}
+	grouped := make(map[string][]item)
 	for k, mult := range batch {
+		grouped[k.graphID] = append(grouped[k.graphID], item{Arc: k.arc, Multiplier: mult})
+	}
+
+	applied := 0
+	for graphID, items := range grouped {
 		q := url.Values{}
-		if k.graphID != "" {
-			q.Set("graph_id", k.graphID)
+		if graphID != "" {
+			q.Set("graph_id", graphID)
 		}
 		payload, _ := json.Marshal(map[string]any{
-			"arc":        k.arc,
-			"multiplier": mult,
+			"updates": items,
 		})
-		resp, err := b.upstream.Forward(ctx, http.MethodPost, "/api/traffic/update", q, payload, "application/json", true)
-		if err != nil || resp.StatusCode >= 400 {
-			b.logger.Warn("traffic flush failed", "arc", k.arc, "graph_id", k.graphID, "error", err)
-			continue
+		resps, err := b.upstream.ForwardAll(ctx, http.MethodPost, "/api/traffic/batch", q, payload, "application/json", true)
+		if err != nil {
+			b.logger.Warn("traffic batch flush had upstream error", "graph_id", graphID, "count", len(items), "error", err)
 		}
-		applied++
+		ok := false
+		for _, resp := range resps {
+			if resp.StatusCode < 400 {
+				ok = true
+			} else {
+				b.logger.Warn("traffic batch rejected", "upstream", resp.Upstream, "graph_id", graphID, "status", resp.StatusCode)
+			}
+		}
+		if ok {
+			applied += len(items)
+		}
 	}
 	if applied > 0 && b.cache != nil {
 		ver := b.cache.Incr(ctx, "traffic_version")

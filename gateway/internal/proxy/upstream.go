@@ -184,6 +184,77 @@ func (c *Client) Forward(ctx context.Context, method, path string, query url.Val
 	}, nil
 }
 
+func (c *Client) ForwardAll(ctx context.Context, method, path string, query url.Values, body []byte, contentType string, asAdmin bool) ([]*Response, error) {
+	if len(c.nodes) == 0 {
+		return nil, ErrNoHealthyUpstream
+	}
+	resps := make([]*Response, 0, len(c.nodes))
+	var firstErr error
+	for _, node := range c.nodes {
+		reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+		target := node.baseURL + path
+		if len(query) > 0 {
+			target += "?" + query.Encode()
+		}
+		var reader io.Reader
+		if len(body) > 0 {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(reqCtx, method, target, reader)
+		if err != nil {
+			cancel()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if c.internalKey != "" {
+			req.Header.Set("X-Internal-Key", c.internalKey)
+		}
+		if asAdmin && c.adminKey != "" {
+			req.Header.Set("X-API-Key", c.adminKey)
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			cancel()
+			node.recordFailure(time.Now())
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+		_ = resp.Body.Close()
+		cancel()
+		if readErr != nil {
+			node.recordFailure(time.Now())
+			if firstErr == nil {
+				firstErr = readErr
+			}
+			continue
+		}
+		if resp.StatusCode >= 500 {
+			node.recordFailure(time.Now())
+		} else {
+			node.recordSuccess()
+		}
+		ct := resp.Header.Get("Content-Type")
+		if ct == "" {
+			ct = "application/json"
+		}
+		resps = append(resps, &Response{
+			StatusCode:  resp.StatusCode,
+			ContentType: ct,
+			Body:        respBody,
+			Upstream:    node.baseURL,
+		})
+	}
+	return resps, firstErr
+}
+
 func (c *Client) HealthyCount() int {
 	now := time.Now()
 	count := 0
