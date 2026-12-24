@@ -1,19 +1,30 @@
+x-routing-engine: &routing-engine-base
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  environment:
+    PORT: "8080"
+    BIND_ADDR: "0.0.0.0"
+    GRAPH_PATH: "data/bengaluru_central.graph"
+    INTERNAL_API_KEY: "${INTERNAL_API_KEY:-change-me-internal-key}"
+    ADMIN_API_KEY: "${ADMIN_API_KEY:-change-me-admin-key}"
+    WORKER_THREADS: "8"
+    MAX_QUEUE_SIZE: "1024"
+    LISTEN_BACKLOG: "512"
+    MAX_DYNAMIC_GRAPHS: "64"
+  networks:
+    - internal
+  restart: unless-stopped
+
 services:
-  routing-engine:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    environment:
-      PORT: "8080"
-      BIND_ADDR: "0.0.0.0"
-      GRAPH_PATH: "data/bengaluru_central.graph"
-      INTERNAL_API_KEY: "${INTERNAL_API_KEY:-change-me-internal-key}"
-      ADMIN_API_KEY: "${ADMIN_API_KEY:-change-me-admin-key}"
-      WORKER_THREADS: "8"
-      MAX_DYNAMIC_GRAPHS: "64"
-    networks:
-      - internal
-    restart: unless-stopped
+  routing-engine-1:
+    <<: *routing-engine-base
+
+  routing-engine-2:
+    <<: *routing-engine-base
+
+  routing-engine-3:
+    <<: *routing-engine-base
 
   redis:
     image: redis:7-alpine
@@ -27,16 +38,19 @@ services:
       context: ./gateway
       dockerfile: Dockerfile
     depends_on:
-      - routing-engine
+      - routing-engine-1
+      - routing-engine-2
+      - routing-engine-3
       - redis
     environment:
       GATEWAY_ADDR: ":8090"
       METRICS_ADDR: "127.0.0.1:9090"
-      CPP_UPSTREAMS: "http://routing-engine:8080"
+      CPP_UPSTREAMS: "http://routing-engine-1:8080,http://routing-engine-2:8080,http://routing-engine-3:8080"
       REDIS_ADDR: "redis:6379"
       INTERNAL_API_KEY: "${INTERNAL_API_KEY:-change-me-internal-key}"
       ADMIN_API_KEY: "${ADMIN_API_KEY:-change-me-admin-key}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:3000}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
       TRAFFIC_FLUSH_SECONDS: "30"
     ports:
       - "8090:8090"
