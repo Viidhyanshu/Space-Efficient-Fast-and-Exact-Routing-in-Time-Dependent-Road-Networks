@@ -69,6 +69,13 @@ export default function Home() {
   const [activeGraphId, setActiveGraphId] = useState<string | null>(null);
   const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
   const [selectedAltIndex, setSelectedAltIndex] = useState(0);
+  const [plannerCollapsed, setPlannerCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 640) {
+      setPlannerCollapsed(true);
+    }
+  }, []);
 
   const handleLocationFound = useCallback((coords: LatLon, targetZoom = 14) => {
     setUserLocation(coords);
@@ -304,18 +311,59 @@ export default function Home() {
         onResetNorth={handleResetNorth}
       />
 
-      {/* Bottom-right control stack: Theme -> GPS -> Zoom (above ScaleControl) */}
-      <div className="fixed bottom-20 sm:bottom-16 right-3 z-20 flex flex-col items-center gap-2">
-        <ThemeToggle
-          theme={theme}
-          onToggle={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-        />
-        <GpsButton theme={theme} onLocationFound={handleLocationFound} />
-        <ZoomControls
-          theme={theme}
-          onZoomIn={handleZoomIn}
-          onZoomOut={handleZoomOut}
-        />
+      {/* Bottom-right control stack: Planner (when collapsed) -> Theme -> GPS -> Zoom (above ScaleControl) */}
+      <div className="fixed bottom-20 sm:bottom-16 right-3 z-20 flex flex-col items-center">
+        <div
+          className={`transition-all duration-200 ease-out origin-bottom ${
+            plannerCollapsed
+              ? "h-9 mb-2 opacity-100 scale-100 pointer-events-auto"
+              : "h-0 mb-0 opacity-0 scale-75 pointer-events-none"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setPlannerCollapsed(false)}
+            aria-label="Open Trip Time Planner"
+            aria-hidden={!plannerCollapsed}
+            tabIndex={plannerCollapsed ? 0 : -1}
+            title="Trip Time Planner"
+            className={`relative w-9 h-9 flex items-center justify-center rounded-xl shadow-md border backdrop-blur-md transition cursor-pointer ${
+              theme === "dark"
+                ? "bg-slate-900/90 border-slate-700 text-emerald-400 hover:bg-slate-800"
+                : "bg-white/95 border-slate-200 text-emerald-700 hover:bg-slate-100"
+            }`}
+          >
+            <svg
+              className="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            <span
+              className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 ${
+                theme === "dark" ? "border-slate-900" : "border-white"
+              } ${backendConnected ? "bg-emerald-500" : "bg-amber-500"}`}
+            />
+          </button>
+        </div>
+        <div className="flex flex-col items-center gap-2">
+          <ThemeToggle
+            theme={theme}
+            onToggle={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+          />
+          <GpsButton theme={theme} onLocationFound={handleLocationFound} />
+          <ZoomControls
+            theme={theme}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+          />
+        </div>
       </div>
 
       <CatchupPanel
@@ -329,6 +377,8 @@ export default function Home() {
         backendConnected={backendConnected}
         loading={routingLoading}
         directionsOpen={directionsOpen}
+        collapsed={plannerCollapsed}
+        onToggleCollapse={() => setPlannerCollapsed((c) => !c)}
       />
 
       <RoutingMap

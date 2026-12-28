@@ -20,6 +20,8 @@ export interface CatchupPanelProps {
   backendConnected: boolean;
   loading: boolean;
   directionsOpen?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 function formatClock12h(sec: number): string {
@@ -52,15 +54,23 @@ export default function CatchupPanel({
   backendConnected,
   loading,
   directionsOpen = false,
+  collapsed: controlledCollapsed,
+  onToggleCollapse,
 }: CatchupPanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
   const [showTechDetails, setShowTechDetails] = useState(false);
 
+  const isControlled = controlledCollapsed !== undefined && onToggleCollapse !== undefined;
+  const collapsed = isControlled ? controlledCollapsed : internalCollapsed;
+  const toggleCollapse = isControlled
+    ? onToggleCollapse
+    : () => setInternalCollapsed((c) => !c);
+
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 640) {
-      setCollapsed(true);
+    if (!isControlled && typeof window !== "undefined" && window.innerWidth < 640) {
+      setInternalCollapsed(true);
     }
-  }, []);
+  }, [isControlled]);
 
   const isDark = theme === "dark";
   const cardCls = isDark
@@ -116,17 +126,20 @@ export default function CatchupPanel({
 
   return (
     <div
+      aria-hidden={isControlled && collapsed}
       className={`${
-        directionsOpen ? "hidden sm:flex " : "flex "
-      }flex-col gap-2.5 fixed bottom-3 left-3 right-[4.25rem] sm:left-auto sm:right-16 sm:bottom-4 sm:w-[392px] z-30`}
+        directionsOpen ? "hidden sm:block " : ""
+      }fixed bottom-4 left-3 right-[4.25rem] sm:left-auto sm:right-16 sm:bottom-4 sm:w-[392px] max-h-[68vh] sm:max-h-none overflow-y-auto z-30 rounded-2xl border p-3 sm:p-4 shadow-xl backdrop-blur-md origin-bottom-right transition-all duration-300 ease-out ${
+        isControlled && collapsed
+          ? "opacity-0 scale-95 translate-y-3 pointer-events-none"
+          : "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+      } ${cardCls}`}
     >
-      {/* Box 1: Trip Time Planner */}
-      <div className={`rounded-2xl border p-4 shadow-xl backdrop-blur-md ${cardCls}`}>
-        {/* Header */}
-      <div className={`flex items-center justify-between gap-2 ${collapsed ? "" : "mb-3.5"}`}>
+      {/* Header */}
+      <div className={`flex items-center justify-between gap-2 ${collapsed ? "" : "mb-2.5 sm:mb-3.5"}`}>
         <button
           type="button"
-          onClick={() => setCollapsed((c) => !c)}
+          onClick={toggleCollapse}
           aria-expanded={!collapsed}
           className="flex items-center gap-2 min-w-0 cursor-pointer text-left"
         >
@@ -142,7 +155,7 @@ export default function CatchupPanel({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setCollapsed((c) => !c)}
+            onClick={toggleCollapse}
             aria-label={collapsed ? "Expand Trip Time Planner" : "Collapse Trip Time Planner"}
             className={`p-1 rounded-full transition cursor-pointer ${
               isDark ? "hover:bg-slate-800 text-slate-300" : "hover:bg-slate-100 text-slate-600"
@@ -163,11 +176,11 @@ export default function CatchupPanel({
         </div>
       </div>
 
-      {!collapsed && (
+      {(!collapsed || isControlled) && (
         <>
           {/* Departure Time Slider */}
-          <div className="mb-3.5">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="mb-2.5 sm:mb-3.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-xs font-semibold">When are you leaving?</span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums ${borderCls} ${
@@ -207,56 +220,56 @@ export default function CatchupPanel({
 
           {/* Trip Summary Cards */}
           {route && route.found ? (
-            <div className="grid grid-cols-2 gap-2.5 mb-3">
+            <div className="grid grid-cols-2 gap-2 sm:gap-2.5 mb-2.5 sm:mb-3">
               <div
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
+                className={`flex items-center gap-2 sm:gap-2.5 rounded-xl border px-2.5 py-2 sm:px-3 sm:py-2.5 ${
                   isDark
                     ? "bg-emerald-500/10 border-emerald-500/20"
                     : "bg-emerald-50/60 border-emerald-100"
                 }`}
               >
                 <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                  className={`flex h-7 w-7 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full ${
                     isDark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-100/80 text-emerald-700"
                   }`}
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <circle cx="12" cy="12" r="9" />
                     <path d="M12 7v5l3 2" strokeLinecap="round" />
                   </svg>
                 </span>
                 <div className="min-w-0">
-                  <div className={`text-[11px] font-medium ${isDark ? "text-emerald-300" : "text-emerald-700"}`}>
+                  <div className={`text-[10.5px] sm:text-[11px] font-medium ${isDark ? "text-emerald-300" : "text-emerald-700"}`}>
                     Trip Duration
                   </div>
-                  <div className="text-[15px] font-bold leading-tight tabular-nums truncate">
+                  <div className="text-[13px] sm:text-[15px] font-bold leading-tight tabular-nums truncate">
                     {formatDuration(route.travel_time)}
                   </div>
-                  <div className={`text-[10px] truncate ${subCls}`}>Estimated drive time</div>
+                  <div className={`text-[10px] truncate ${subCls}`}>Drive time</div>
                 </div>
               </div>
 
               <div
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
+                className={`flex items-center gap-2 sm:gap-2.5 rounded-xl border px-2.5 py-2 sm:px-3 sm:py-2.5 ${
                   isDark
                     ? "bg-sky-500/10 border-sky-500/20"
                     : "bg-sky-50/60 border-sky-100"
                 }`}
               >
                 <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                  className={`flex h-7 w-7 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full ${
                     isDark ? "bg-sky-500/20 text-sky-300" : "bg-sky-100/90 text-blue-600"
                   }`}
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M5 21V4h11l-1.5 4L16 12H5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </span>
                 <div className="min-w-0">
-                  <div className={`text-[11px] font-medium ${isDark ? "text-sky-300" : "text-blue-700"}`}>
+                  <div className={`text-[10.5px] sm:text-[11px] font-medium ${isDark ? "text-sky-300" : "text-blue-700"}`}>
                     Estimated Arrival
                   </div>
-                  <div className="text-[15px] font-bold leading-tight tabular-nums truncate">
+                  <div className="text-[13px] sm:text-[15px] font-bold leading-tight tabular-nums truncate">
                     {formatClock12h(departureSec + route.travel_time)}
                   </div>
                   <div className={`text-[10px] truncate ${subCls}`}>Based on traffic</div>
@@ -310,10 +323,10 @@ export default function CatchupPanel({
 
           {/* 24-Hour Traffic Chart */}
           {polyPoints && (
-            <div className="mb-3">
-              <div className="flex items-center justify-between text-xs mb-2">
+            <div className="mb-2.5 sm:mb-3">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs mb-1.5 sm:mb-2">
                 <span className="font-semibold">Traffic throughout the day</span>
-                <div className="flex items-center gap-3 text-[11px]">
+                <div className="flex items-center gap-2.5 text-[11px]">
                   <span className={`flex items-center gap-1 ${subCls}`}>
                     <span className="inline-block h-2 w-2 rounded-full bg-rose-500" />
                     Selected
@@ -329,7 +342,7 @@ export default function CatchupPanel({
               <div className={`rounded-xl border p-1.5 ${borderCls} ${isDark ? "bg-slate-800/60" : "bg-white"}`}>
                 <svg
                   viewBox={`0 0 ${svgW} ${svgH}`}
-                  className="w-full h-[104px] block"
+                  className="w-full h-[84px] sm:h-[104px] block"
                   role="img"
                   aria-label="Travel time throughout the day"
                 >
@@ -412,83 +425,81 @@ export default function CatchupPanel({
             </div>
           )}
 
-        </>
-      )}
-      </div>
-
-      {/* Box 2: Separate Technical Details Card */}
-      {(stats || (route && route.found)) && (
-        <div className={`rounded-2xl border px-4 py-3 shadow-xl backdrop-blur-md ${cardCls}`}>
-          <button
-            type="button"
-            onClick={() => setShowTechDetails((s) => !s)}
-            aria-expanded={showTechDetails}
-            className="flex items-center justify-between w-full text-xs cursor-pointer"
-          >
-            <span className="font-semibold">Technical details</span>
-            <span className={`inline-flex items-center gap-1 font-medium ${isDark ? "text-emerald-300" : "text-emerald-700"}`}>
-              {showTechDetails ? "Show less" : "Show details"}
-              <svg
-                className={`w-3.5 h-3.5 transition-transform ${showTechDetails ? "rotate-180" : ""}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+          {/* Collapsible Technical Details */}
+          {(stats || (route && route.found)) && (
+            <div className={`mt-3 pt-2.5 border-t ${borderCls}`}>
+              <button
+                type="button"
+                onClick={() => setShowTechDetails((s) => !s)}
+                aria-expanded={showTechDetails}
+                className="flex items-center justify-between w-full text-xs cursor-pointer"
               >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </span>
-          </button>
-          {showTechDetails && (
-            <div className="grid grid-cols-2 gap-2.5 mt-3 text-[11px] tabular-nums">
-              {stats && (
-                <>
-                  <div className="flex items-center gap-2">
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </span>
-                    <span className={subCls}>Intersections: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{stats.nodes}</strong></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <ellipse cx="12" cy="6" rx="7" ry="3" />
-                        <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" />
-                      </svg>
-                    </span>
-                    <span className={subCls}>Index: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{(stats.expansion_memory_bytes / 1024).toFixed(1)} KB</strong></span>
-                  </div>
-                </>
-              )}
-              {route && route.found && (
-                <>
-                  <div className="flex items-center gap-2">
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="12" cy="13" r="8" />
-                        <path d="M12 9v4l2 2M9 2h6" strokeLinecap="round" />
-                      </svg>
-                    </span>
-                    <span className={subCls}>Search time: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{route.execution_time_ms.toFixed(2)} ms</strong></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" strokeLinejoin="round" />
-                        <path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </span>
-                    <span className={subCls}>Steps checked: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{route.queue_pops}</strong></span>
-                  </div>
-                </>
+                <span className="font-semibold">Technical details</span>
+                <span className={`inline-flex items-center gap-1 font-medium ${isDark ? "text-emerald-300" : "text-emerald-700"}`}>
+                  {showTechDetails ? "Show less" : "Show details"}
+                  <svg
+                    className={`w-3.5 h-3.5 transition-transform ${showTechDetails ? "rotate-180" : ""}`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </span>
+              </button>
+              {showTechDetails && (
+                <div className="grid grid-cols-2 gap-2.5 mt-2.5 text-[11px] tabular-nums">
+                  {stats && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </span>
+                        <span className={subCls}>Intersections: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{stats.nodes}</strong></span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <ellipse cx="12" cy="6" rx="7" ry="3" />
+                            <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" />
+                          </svg>
+                        </span>
+                        <span className={subCls}>Index: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{(stats.expansion_memory_bytes / 1024).toFixed(1)} KB</strong></span>
+                      </div>
+                    </>
+                  )}
+                  {route && route.found && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <circle cx="12" cy="13" r="8" />
+                            <path d="M12 9v4l2 2M9 2h6" strokeLinecap="round" />
+                          </svg>
+                        </span>
+                        <span className={subCls}>Search time: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{route.execution_time_ms.toFixed(2)} ms</strong></span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${isDark ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" strokeLinejoin="round" />
+                            <path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </span>
+                        <span className={subCls}>Steps checked: <strong className={isDark ? "text-slate-200" : "text-slate-800"}>{route.queue_pops}</strong></span>
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
