@@ -400,14 +400,25 @@ export default function RoutingMap({
           data: { type: "FeatureCollection", features: [] },
         });
         map.addLayer({
+          id: "active-path-casing",
+          type: "line",
+          source: "active-path",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#174ea6",
+            "line-width": 5,
+            "line-opacity": 0.9,
+          },
+        });
+        map.addLayer({
           id: "active-path-layer",
           type: "line",
           source: "active-path",
           layout: { "line-cap": "round", "line-join": "round" },
           paint: {
-            "line-color": "#38bdf8",
-            "line-width": 5,
-            "line-opacity": 0.95,
+            "line-color": "#1a73e8",
+            "line-width": 4,
+            "line-opacity": 1,
           },
         });
       }
