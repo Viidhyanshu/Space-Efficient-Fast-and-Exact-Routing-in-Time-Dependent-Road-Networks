@@ -106,6 +106,22 @@ func main() {
 		forwardAndWrite(r.Context(), w, upstream, collector, targetUpstream, http.MethodGet, "/api/stats", q, nil, "", false)
 	})
 
+	mux.HandleFunc("GET /api/graph", func(w http.ResponseWriter, r *http.Request) {
+		collector.IncRequest()
+		q := r.URL.Query()
+		gid, targetUpstream, err := resolveGraphToken(sessions, r, q.Get("graph_id"), cfg.TrustProxy)
+		if err != nil {
+			writeSessionError(w, err)
+			return
+		}
+		if gid != "" {
+			q.Set("graph_id", gid)
+		} else {
+			q.Del("graph_id")
+		}
+		forwardAndWrite(r.Context(), w, upstream, collector, targetUpstream, http.MethodGet, "/api/graph", q, nil, "", false)
+	})
+
 	mux.Handle("GET /api/route", routeLimiter.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		collector.IncRequest()
 		q := r.URL.Query()
