@@ -18,7 +18,6 @@ import {
   fetchRoute,
   fetchStats,
   loadOsmGraph,
-  updateTraffic,
   type EngineStats,
   type IntervalResponse,
   type ProfileResponse,
@@ -66,7 +65,6 @@ export default function Home() {
   const [profileResult, setProfileResult] = useState<ProfileResponse | null>(null);
   const [intervalResult, setIntervalResult] = useState<IntervalResponse | null>(null);
   const [routingLoading, setRoutingLoading] = useState(false);
-  const [trafficSeq, setTrafficSeq] = useState(0);
   const [graphReadySeq, setGraphReadySeq] = useState(0);
   const [activeGraphId, setActiveGraphId] = useState<string | null>(null);
   const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
@@ -258,48 +256,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [origin, destination, departureSec, trafficSeq, graphReadySeq, backendConnected, activeGraphId]);
-
-  // Refresh profile/interval after live traffic re-customization
-  useEffect(() => {
-    if (!origin || !destination || !backendConnected || trafficSeq === 0) return;
-    let cancelled = false;
-    Promise.all([
-      fetchProfile(origin.lat, origin.lon, destination.lat, destination.lon, activeGraphId),
-      fetchInterval(
-        origin.lat,
-        origin.lon,
-        destination.lat,
-        destination.lon,
-        0,
-        86400,
-        activeGraphId
-      ),
-    ])
-      .then(([prof, iv]) => {
-        if (cancelled) return;
-        setProfileResult(prof);
-        setIntervalResult(iv);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [origin, destination, trafficSeq, backendConnected, activeGraphId]);
-
-  const handleSimulateTraffic = useCallback(() => {
-    if (!routeResult || routeResult.nodes.length < 2) return;
-    const u = routeResult.nodes[0];
-    const v = routeResult.nodes[1];
-    const arc = graphArcs.find((a) => a.from === u && a.to === v);
-    if (!arc) return;
-    updateTraffic(arc.id, 3.0, activeGraphId)
-      .then((newStats) => {
-        if (!activeGraphId) setEngineStats(newStats);
-        setTrafficSeq((s) => s + 1);
-      })
-      .catch(() => {});
-  }, [routeResult, graphArcs, activeGraphId]);
+  }, [origin, destination, departureSec, graphReadySeq, backendConnected, activeGraphId]);
 
   const handleMapClick = useCallback(
     (coords: LatLon) => {
@@ -369,7 +326,6 @@ export default function Home() {
         interval={intervalResult}
         departureSec={departureSec}
         onChangeDepartureSec={setDepartureSec}
-        onSimulateTraffic={handleSimulateTraffic}
         backendConnected={backendConnected}
         loading={routingLoading}
         directionsOpen={directionsOpen}
