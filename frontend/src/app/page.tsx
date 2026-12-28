@@ -70,6 +70,7 @@ export default function Home() {
   const [alternatives, setAlternatives] = useState<AlternativeRoute[]>([]);
   const [selectedAltIndex, setSelectedAltIndex] = useState(0);
   const [plannerCollapsed, setPlannerCollapsed] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.innerWidth < 640) {
@@ -311,59 +312,89 @@ export default function Home() {
         onResetNorth={handleResetNorth}
       />
 
-      {/* Bottom-right control stack: Planner (when collapsed) -> Theme -> GPS -> Zoom (above ScaleControl) */}
-      <div className="fixed bottom-20 sm:bottom-16 right-3 z-20 flex flex-col items-center">
-        <div
-          className={`transition-all duration-200 ease-out origin-bottom ${
-            plannerCollapsed
-              ? "h-9 mb-2 opacity-100 scale-100 pointer-events-auto"
-              : "h-0 mb-0 opacity-0 scale-75 pointer-events-none"
+      {/* Bottom-right control stack: Tech -> Planner -> Theme -> GPS -> Zoom (above ScaleControl) */}
+      <div className="fixed bottom-20 sm:bottom-16 right-3 z-20 flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setTechOpen((o) => {
+              const next = !o;
+              if (next) setPlannerCollapsed(true);
+              return next;
+            });
+          }}
+          aria-label="Toggle Technical details"
+          aria-pressed={techOpen}
+          title="Technical details"
+          className={`w-9 h-9 flex items-center justify-center rounded-xl shadow-md border backdrop-blur-md transition cursor-pointer ${
+            techOpen
+              ? "bg-emerald-600 border-emerald-600 text-white"
+              : theme === "dark"
+                ? "bg-slate-900/90 border-slate-700 text-slate-300 hover:bg-slate-800"
+                : "bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-100"
           }`}
         >
-          <button
-            type="button"
-            onClick={() => setPlannerCollapsed(false)}
-            aria-label="Open Trip Time Planner"
-            aria-hidden={!plannerCollapsed}
-            tabIndex={plannerCollapsed ? 0 : -1}
-            title="Trip Time Planner"
-            className={`relative w-9 h-9 flex items-center justify-center rounded-xl shadow-md border backdrop-blur-md transition cursor-pointer ${
-              theme === "dark"
+          <svg
+            className="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="7" y="7" width="10" height="10" rx="2" />
+            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setPlannerCollapsed((c) => {
+              const next = !c;
+              if (!next) setTechOpen(false);
+              return next;
+            });
+          }}
+          aria-label="Toggle Trip Time Planner"
+          aria-pressed={!plannerCollapsed}
+          title="Trip Time Planner"
+          className={`relative w-9 h-9 flex items-center justify-center rounded-xl shadow-md border backdrop-blur-md transition cursor-pointer ${
+            !plannerCollapsed
+              ? "bg-emerald-600 border-emerald-600 text-white"
+              : theme === "dark"
                 ? "bg-slate-900/90 border-slate-700 text-emerald-400 hover:bg-slate-800"
                 : "bg-white/95 border-slate-200 text-emerald-700 hover:bg-slate-100"
-            }`}
+          }`}
+        >
+          <svg
+            className="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           >
-            <svg
-              className="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 7v5l3 2" />
-            </svg>
-            <span
-              className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 ${
-                theme === "dark" ? "border-slate-900" : "border-white"
-              } ${backendConnected ? "bg-emerald-500" : "bg-amber-500"}`}
-            />
-          </button>
-        </div>
-        <div className="flex flex-col items-center gap-2">
-          <ThemeToggle
-            theme={theme}
-            onToggle={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <span
+            className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 ${
+              theme === "dark" ? "border-slate-900" : "border-white"
+            } ${backendConnected ? "bg-emerald-500" : "bg-amber-500"}`}
           />
-          <GpsButton theme={theme} onLocationFound={handleLocationFound} />
-          <ZoomControls
-            theme={theme}
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
-          />
-        </div>
+        </button>
+        <ThemeToggle
+          theme={theme}
+          onToggle={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+        />
+        <GpsButton theme={theme} onLocationFound={handleLocationFound} />
+        <ZoomControls
+          theme={theme}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+        />
       </div>
 
       <CatchupPanel
@@ -378,8 +409,120 @@ export default function Home() {
         loading={routingLoading}
         directionsOpen={directionsOpen}
         collapsed={plannerCollapsed}
-        onToggleCollapse={() => setPlannerCollapsed((c) => !c)}
+        onToggleCollapse={() => {
+          setPlannerCollapsed((c) => {
+            const next = !c;
+            if (!next) setTechOpen(false);
+            return next;
+          });
+        }}
       />
+
+      {/* Separate Technical Details Floating Card */}
+      <div
+        aria-hidden={!techOpen}
+        className={`${
+          directionsOpen ? "hidden sm:block " : ""
+        }fixed bottom-4 left-3 right-[4.25rem] sm:left-auto sm:right-16 sm:bottom-4 sm:w-[340px] z-30 rounded-2xl border p-3.5 sm:p-4 shadow-xl backdrop-blur-md origin-bottom-right transition-all duration-300 ease-out ${
+          techOpen
+            ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+            : "opacity-0 scale-95 translate-y-3 pointer-events-none"
+        } ${
+          theme === "dark"
+            ? "bg-slate-900/95 text-slate-100 border-slate-700/80"
+            : "bg-white/96 text-slate-900 border-slate-200/90"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                theme === "dark"
+                  ? "bg-slate-800 text-emerald-400"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                <rect x="7" y="7" width="10" height="10" rx="2" />
+                <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="text-sm font-bold tracking-tight truncate">Technical details</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTechOpen(false)}
+            aria-label="Close Technical details"
+            className={`p-1 rounded-full transition cursor-pointer ${
+              theme === "dark" ? "hover:bg-slate-800 text-slate-300" : "hover:bg-slate-100 text-slate-600"
+            }`}
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+        </div>
+
+        {engineStats || (routeResult && routeResult.found) ? (
+          <div className="grid grid-cols-2 gap-2.5 text-[11px] tabular-nums">
+            {engineStats && (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme === "dark" ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-600"}`}>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className={theme === "dark" ? "text-slate-400" : "text-slate-500"}>
+                    Intersections: <strong className={theme === "dark" ? "text-slate-200" : "text-slate-800"}>{engineStats.nodes}</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme === "dark" ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <ellipse cx="12" cy="6" rx="7" ry="3" />
+                      <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" />
+                    </svg>
+                  </span>
+                  <span className={theme === "dark" ? "text-slate-400" : "text-slate-500"}>
+                    Index: <strong className={theme === "dark" ? "text-slate-200" : "text-slate-800"}>{(engineStats.expansion_memory_bytes / 1024).toFixed(1)} KB</strong>
+                  </span>
+                </div>
+              </>
+            )}
+            {routeResult && routeResult.found && (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme === "dark" ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="13" r="8" />
+                      <path d="M12 9v4l2 2M9 2h6" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                  <span className={theme === "dark" ? "text-slate-400" : "text-slate-500"}>
+                    Search time: <strong className={theme === "dark" ? "text-slate-200" : "text-slate-800"}>{routeResult.execution_time_ms.toFixed(2)} ms</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme === "dark" ? "bg-emerald-500/15 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" strokeLinejoin="round" />
+                      <path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className={theme === "dark" ? "text-slate-400" : "text-slate-500"}>
+                    Steps checked: <strong className={theme === "dark" ? "text-slate-200" : "text-slate-800"}>{routeResult.queue_pops}</strong>
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className={`text-xs ${theme === "dark" ? "text-slate-400" : "text-slate-500"}`}>
+            No routing data yet.
+          </div>
+        )}
+      </div>
 
       <RoutingMap
         theme={theme}
