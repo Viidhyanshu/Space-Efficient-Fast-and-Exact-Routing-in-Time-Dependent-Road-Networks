@@ -22,7 +22,7 @@ $(TARGET): src/main.cpp $(CORE_OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 run: $(TARGET)
-	./$(TARGET) --port 8080 --grid 12 12
+	@if [ -f .env ]; then set -a && . ./.env && set +a; fi; ./$(TARGET) --port 8080 --grid 12 12
 
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
